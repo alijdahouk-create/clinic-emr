@@ -1,0 +1,1486 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clinic EMR</title>
+<style>
+:root{
+  --bg:#eef1f5;--panel:#fff;--panel2:#f7f9fb;--line:#d8dee6;--text:#1b2430;--muted:#5f6e7e;
+  --top:#123a63;--top2:#0d2c4b;--topfg:#e8eef5;--accent:#2a6fd6;--accent-soft:#e3edfb;
+  --story:#f3f6fa;--hi:#c62828;--hi-bg:#fdecea;--lo:#1e5fbf;--lo-bg:#e6effc;--ok:#2e7d32;--ok-bg:#e8f5e9;
+  --warn:#9a6700;--warn-bg:#fff4d6;--chart1:#2a6fd6;--chart2:#d9822b;--chart3:#7a8a9b;--band:rgba(46,125,50,.09);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f141a;--panel:#171e27;--panel2:#1c2530;--line:#2a3542;--text:#dfe6ee;--muted:#93a1b0;
+  --top:#0c2742;--top2:#081c30;--topfg:#dfe8f2;--accent:#5b9bff;--accent-soft:#1d2d44;
+  --story:#141b23;--hi:#ff7b72;--hi-bg:#3a1d1d;--lo:#79b0ff;--lo-bg:#16263d;--ok:#6fcf73;--ok-bg:#163020;
+  --warn:#f2c94c;--warn-bg:#352c12;--chart1:#5b9bff;--chart2:#f0a35c;--chart3:#8c9aab;--band:rgba(111,207,115,.10);}}
+:root[data-theme="dark"]{
+  --bg:#0f141a;--panel:#171e27;--panel2:#1c2530;--line:#2a3542;--text:#dfe6ee;--muted:#93a1b0;
+  --top:#0c2742;--top2:#081c30;--topfg:#dfe8f2;--accent:#5b9bff;--accent-soft:#1d2d44;
+  --story:#141b23;--hi:#ff7b72;--hi-bg:#3a1d1d;--lo:#79b0ff;--lo-bg:#16263d;--ok:#6fcf73;--ok-bg:#163020;
+  --warn:#f2c94c;--warn-bg:#352c12;--chart1:#5b9bff;--chart2:#f0a35c;--chart3:#8c9aab;--band:rgba(111,207,115,.10);}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:500 13px/1.45 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+b,strong,th{font-weight:700}
+/* lab grids: every value centred under its date, column lines, test names stay visible while scrolling */
+table.labgrid th,table.labgrid td{text-align:center;border-left:1px solid var(--line);min-width:84px;white-space:nowrap}
+table.labgrid th:first-child,table.labgrid td:first-child{text-align:left;position:sticky;left:0;background:var(--panel);z-index:2;min-width:190px;border-left:0;border-right:2px solid var(--line)}
+table.labgrid thead th:first-child{z-index:3;background:var(--panel2)}
+table.labgrid tbody tr:nth-child(even) td{background:var(--panel2)}
+table.labgrid tbody tr:hover td{background:var(--accent-soft)}
+/* KPI flow sheet - Master Log look: blue month header, green in target, red out of target */
+table.kpitable th{background:var(--top);color:#fff;text-align:center;border-left:1px solid rgba(255,255,255,.2);min-width:92px}
+table.kpitable th:first-child{text-align:left;min-width:130px}
+table.kpitable td{text-align:center;border-left:1px solid var(--line);white-space:normal;font-size:12px;vertical-align:middle;min-width:92px}
+table.kpitable td:first-child{text-align:left;background:var(--panel2);border-left:0}
+table.kpitable td.kok{background:var(--ok-bg);color:var(--ok)}
+table.kpitable td.kbad{background:var(--hi-bg);color:var(--hi);font-weight:700}
+table.kpitable td.kmiss{background:var(--warn-bg);color:var(--warn);font-style:italic}
+table.kpitable td.kexc{background:repeating-linear-gradient(135deg,var(--panel2) 0 6px,var(--line) 6px 7px);color:var(--muted)}
+table.kpitable td.ktgt{font-size:11px;color:var(--muted);background:var(--panel2);white-space:nowrap}
+/* Parameter and Target stay in place while the months scroll sideways */
+table.kpitable th:nth-child(-n+2),table.kpitable td:nth-child(-n+2){position:sticky;z-index:2}
+table.kpitable th:first-child,table.kpitable td:first-child{left:0;width:130px;min-width:130px;max-width:130px}
+table.kpitable th:nth-child(2),table.kpitable td:nth-child(2){left:130px;width:84px;min-width:84px;max-width:84px;box-shadow:2px 0 0 var(--line)}
+table.kpitable th:nth-child(-n+2){z-index:3}
+table.kpitable td:nth-child(-n+2){background:var(--panel2)}
+table.kpitable td.kscore{font-weight:700;background:var(--panel2);white-space:nowrap}
+table.kpitable .chg{font-size:10px;font-weight:700;margin-left:3px;padding:0 3px;border-radius:3px}
+table.kpitable .chg.up{color:var(--hi)} table.kpitable .chg.down{color:var(--lo)}
+table.kpitable .chg.new{background:var(--accent-soft);color:var(--accent)} table.kpitable .chg.stop{color:var(--muted);font-style:italic}
+table.kpitable th.kcur{box-shadow:inset 0 -3px 0 #ffd54f}
+.medtbl td{vertical-align:top}
+.medtbl tr.mhrow>td{background:var(--panel2);padding:0 10px 10px}
+.histbox{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:6px;background:var(--panel);padding:8px 12px}
+.histbox .v{display:grid;grid-template-columns:200px 1fr;gap:10px;padding:3px 0;border-bottom:1px dashed var(--line);font-size:12px}
+.histbox .v:last-child{border-bottom:0} .histbox .v.cur{font-weight:600} .histbox .v.old{color:var(--muted)}
+.stopgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px;padding:10px}
+.stopgrid .histbox{border-left-color:var(--muted)}
+/* Clinic EMR Viewer (view-only copy for the other TMs): nothing that changes data */
+body.viewer #scannow,body.viewer #setupbtn,body.viewer .wclogin,body.viewer [data-t="alborg"],body.viewer .revbox,body.viewer .acts [data-s="review"],
+body.viewer [data-rxnew],body.viewer .story [data-goreview]{display:none!important}
+.revbox{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:var(--panel2);border:1px solid var(--line)}
+.revbox.done{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
+@media print{#top,#tabs,.story,.acts,#kyear,#kprint,.bar .small,.knav,.revbox{display:none!important}
+  table.kpitable td.kmiss{background:#fff4d6!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  table.kpitable td.kexc{background:#eceff1!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body,.ws,.act,.pane{overflow:visible!important;height:auto!important;display:block!important}
+  table.kpitable td.kok{background:#e2f0d9!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  table.kpitable td.kbad{background:#f8d7da!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  table.kpitable th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:5px 8px}
+/* top bar + workspace tabs */
+#top{background:var(--top);color:var(--topfg);display:flex;align-items:center;gap:12px;padding:0 12px;height:44px;flex:none}
+#top .brand{font-weight:600;font-size:15px;letter-spacing:.3px;white-space:nowrap}
+#top .brand span{opacity:.6;font-weight:400}
+#search{width:280px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);color:var(--topfg)}
+#search::placeholder{color:rgba(232,238,245,.6)}
+#scan{margin-left:auto;font-size:12px;opacity:.85;display:flex;align-items:center;gap:8px;white-space:nowrap}
+#scan .dot{width:8px;height:8px;border-radius:50%;background:#6fcf73;display:inline-block}
+#scan .dot.busy{background:#f2c94c;animation:p 1.2s infinite}#scan .dot.bad{background:#ff7b72}
+@keyframes p{50%{opacity:.35}}
+.tbtn{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:4px 10px;color:var(--topfg)}
+#tabs{background:var(--top2);display:flex;gap:2px;padding:4px 8px 0;flex:none;overflow-x:auto}
+.wtab{background:transparent;border:0;color:var(--topfg);opacity:.75;padding:6px 12px;border-radius:5px 5px 0 0;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.wtab.on{background:var(--bg);color:var(--text);opacity:1}
+.wtab .x{opacity:.5;padding:0 2px}.wtab .x:hover{opacity:1}
+#main{flex:1;min-height:0;display:flex}
+/* census */
+.census{flex:1;display:flex;flex-direction:column;min-width:0;padding:12px 14px;gap:10px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.bar h2{margin:0 8px 0 0;font-size:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.scroll{overflow:auto;min-height:0}
+table.g{border-collapse:collapse;width:100%;font-size:12.5px}
+table.g th{position:sticky;top:0;background:var(--panel2);text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
+table.g td{padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:top}
+table.g td.wrap{white-space:normal;min-width:220px}
+table.g tr.click{cursor:pointer}table.g tr.click:hover td{background:var(--accent-soft)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.H{color:var(--hi);font-weight:600}.L{color:var(--lo);font-weight:600}
+.pill{display:inline-block;padding:0 7px;border-radius:9px;font-size:11px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
+.pill.hi{background:var(--hi-bg);color:var(--hi);border-color:transparent}.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.pill.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}.pill.lo{background:var(--lo-bg);color:var(--lo);border-color:transparent}
+.muted{color:var(--muted)}.small{font-size:11.5px}
+/* chart workspace */
+.ws{flex:1;display:flex;min-width:0}
+.story{width:250px;flex:none;background:var(--story);border-right:1px solid var(--line);overflow:auto;padding:14px 14px 20px}
+.story .nm{font-size:17px;font-weight:600;line-height:1.25}
+.story .id{font-family:Consolas,monospace;color:var(--muted);margin:2px 0 8px}
+.story .sec{margin-top:14px;font-size:11px;font-weight:700;letter-spacing:.6px;color:var(--muted);text-transform:uppercase}
+.story .kv{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-bottom:1px dashed var(--line)}
+.story .kv span:first-child{color:var(--muted)}.story .kv span:last-child{text-align:right}
+.avatar{width:46px;height:46px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:17px;margin-bottom:8px}
+.act{flex:1;display:flex;flex-direction:column;min-width:0}
+.acts{display:flex;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--line);background:var(--panel);overflow-x:auto;flex:none}
+.acts button{background:none;border:0;border-bottom:3px solid transparent;padding:7px 11px;color:var(--muted);white-space:nowrap}
+.acts button.on{color:var(--text);border-color:var(--accent);font-weight:600}
+.acts button .c{font-size:11px;opacity:.7;margin-left:4px}
+.pane{flex:1;overflow:auto;padding:12px 14px 30px;min-height:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.card h3{margin:0;padding:8px 12px;font-size:12.5px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
+.card h3 .muted{font-weight:400}
+.card .b{padding:8px 12px}
+.big{font-size:20px;font-weight:600}
+.mini{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.mini div span{display:block;font-size:11px;color:var(--muted)}
+svg.ch{width:100%;height:auto;display:block}
+.chlegend{display:flex;gap:12px;font-size:11px;color:var(--muted);padding:0 12px 8px}
+.chlegend i{display:inline-block;width:10px;height:3px;vertical-align:middle;margin-right:4px;border-radius:2px}
+.docs{display:flex;gap:12px;height:100%;min-height:500px}
+.docs .cats{width:210px;flex:none}
+.docs .cats button{display:flex;justify-content:space-between;width:100%;text-align:left;background:none;border:0;padding:6px 10px;border-radius:4px}
+.docs .cats button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.docs .list{width:380px;flex:none;overflow:auto}
+.docs .item{padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.docs .item:hover,.docs .item.on{background:var(--accent-soft)}
+.docs .viewer{flex:1;display:flex;flex-direction:column;min-width:0}
+.docs iframe,.docs img.v{flex:1;border:0;width:100%;background:#fff;border-radius:0 0 6px 6px}
+.docs img.v{object-fit:contain;background:var(--panel2)}
+.btn{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:3px 10px;font-size:12px}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.changes{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+details summary{cursor:pointer;color:var(--accent);font-size:12px}
+.kvgrid{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:12px}
+.kvgrid span:nth-child(odd){color:var(--muted)}
+@media (max-width:900px){.story{display:none}#search{width:150px}.docs{flex-direction:column}.docs .cats,.docs .list{width:auto}}
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="brand">Clinic EMR <span id="clinicname"></span></div>
+  <input id="search" placeholder="Search patient name or ID…" autocomplete="off">
+  <div id="scan"><span class="dot"></span><span id="scantext">connecting…</span>
+    <button class="tbtn" id="scannow" title="Look for new or changed files now">Scan now</button>
+    <button class="tbtn" id="theme" title="Light / dark">◐</button>
+    <button class="tbtn" id="setupbtn" title="Clinic setup: shared folder, patient list, labs, WeCare">⚙</button></div>
+</div>
+<div id="tabs"></div>
+<div id="main"></div>
+
+<script>
+// the access key comes in the address the launcher opens; it is also kept for this PC's other EMR windows,
+// so an older window picks up the key of the newest one instead of going blank
+const lsTok = () => { try{ return localStorage.getItem("emrt") || ""; }catch(e){ return ""; } };
+// the program window (WebView2) drops '#…' from the address, so the key may also come as '?t=…'
+const urlTok = (location.hash.match(/t=([^&]+)/)||[])[1] || (location.search.match(/[?&]t=([^&]+)/)||[])[1];
+let tok = urlTok || sessionStorage.getItem("emrt") || lsTok();
+try{ if(urlTok){ localStorage.setItem("emrt", tok); } sessionStorage.setItem("emrt", tok); }catch(e){}
+history.replaceState(null, "", "/");
+const H = {"X-Token": tok};
+const setTok = t => { tok = t; H["X-Token"] = t; try{ sessionStorage.setItem("emrt", t); localStorage.setItem("emrt", t); }catch(e){}
+  fetch("/api/session", {method:"POST", headers:{"X-Token": t}}).catch(() => {}); };  // the cookie documents load with
+// the program window (Clinic EMR.exe) can always hand over the service's current key - read fresh, and it starts the
+// service if it is down - so a refused key or a restarted service never leaves the window stuck
+const freshTok = async () => {
+  try{ if(window.pywebview && pywebview.api && pywebview.api.token) return await pywebview.api.token() || ""; }catch(e){}
+  return lsTok();
+};
+const api = (p, o={}, retried) => fetch(p, {...o, cache:"no-store", headers:{...H, ...(o.headers||{})}}).then(async r => {
+  if(r.ok) return r.json();
+  if(r.status===403 && !retried){  // key refused: get the current one and try again
+    const t = await freshTok();
+    if(t){ setTok(t); return api(p, o, true); }
+  }
+  return r.json().then(e => Promise.reject(e.error||r.status));
+}, async err => {  // service not reachable: the window starts it again, then one retry
+  if(retried) throw err;
+  const t = await freshTok();
+  if(t){ setTok(t); return api(p, o, true); }
+  throw err;
+});
+const esc = s => s==null ? "" : String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const $ = s => document.querySelector(s);
+const fmtD = d => { if(!d) return ""; const [y,m,dd] = String(d).slice(0,10).split("-"); return y && m ? `${dd}/${m}/${y}` : d; };
+const n1 = v => v==null||v==="" ? "" : (typeof v==="number" ? (Math.round(v*100)/100) : v);
+
+let S = {patients:[], version:-1, tabs:[], cur:"census", charts:{}, sub:{}, docSel:{}, pq:{}, q:null, qmonth:"", qsel:"hb", qfilter:"out",
+  mx:{}, rxOpen:{}, rev:{}};
+function loadMeds(pid){
+  S.mx[pid] = S.mx[pid] || {loading:true};
+  api("/api/meds?id=" + pid).then(m => { S.mx[pid] = m; if(S.cur===pid) render(true); })
+    .catch(() => { S.mx[pid] = {error:true}; if(S.cur===pid) render(true); });
+}
+const TARGETS = {};  // MOH ranges, sent by the server with every chart (emr_core.LAB_TARGETS)
+const flag = (test, v) => { const t = TARGETS[test]; if(!t || v==null) return ""; if(t[0]!=null && v<t[0]) return "L"; if(t[1]!=null && v>t[1]) return "H"; return ""; };
+const KPI_PANEL = ["Hemoglobin","Ferritin","Transferrin Saturation","Albumin","Calcium","Calcium (Corrected)","Phosphorus","Potassium","PTH"];
+const KEY_LABS = ["Hemoglobin","Kt/V","URR","Albumin","Calcium","Calcium (Corrected)","Phosphorus","CaxP","PTH","Potassium","Ferritin","Transferrin Saturation"];
+
+/* ---------- theme ---------- */
+(() => { let t; try{ t = localStorage.getItem("emr-theme"); }catch(e){} if(t) document.documentElement.dataset.theme = t; })();
+$("#theme").onclick = () => { const r = document.documentElement; const dark = r.dataset.theme ? r.dataset.theme==="dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  r.dataset.theme = dark ? "light" : "dark"; try{ localStorage.setItem("emr-theme", r.dataset.theme); }catch(e){} };
+
+/* ---------- status / auto refresh ---------- */
+async function poll(){
+  try{
+    const st = await api("/api/status");
+    const dot = $("#scan .dot");
+    dot.className = "dot" + (/reading|listing/.test(st.phase) ? " busy" : /error|not reach/.test(st.phase) ? " bad" : "");
+    S.alborgOk = !!st.alborg_allowed;
+    const cn = ((st.settings || {}).clinic_name || "").replace(/^davita\s+/i, "").replace(/\s+dialysis\s+clinic$/i, "");
+    if($("#clinicname").textContent !== (cn ? "· " + cn : "")) $("#clinicname").textContent = cn ? "· " + cn : "";
+    if(st.setup_needed && !S.setupShown){ S.setupShown = true; S.cur = "setup"; render(); }
+    let t = st.phase;
+    if(st.viewer){  // the view-only copy: say how fresh its data is
+      document.body.classList.add("viewer"); S.viewer = true;
+      $("#scantext").textContent = `View-only copy · data as of ${st.published || "?"} · updated from the main PC`;
+      dot.className = "dot";
+      if(st.version !== S.version){ S.version = st.version; await reloadAll(); }
+      return;
+    }
+    if(st.phase==="reading files") t = `Reading new files ${st.done}/${st.queued}`;
+    else if(st.phase==="idle" && st.last_end) t = `Up to date · checked ${new Date(st.last_end*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · ${st.patients} patients`;
+    $("#scantext").textContent = t;
+    $("#scantext").title = st.current || "";
+    if(st.version !== S.version){ S.version = st.version; await reloadAll(); }
+  }catch(e){ $("#scan .dot").className = "dot bad";
+    $("#scantext").textContent = e==="forbidden" ? "Window is out of date – close it and open Clinic EMR again" : "EMR service is restarting – reconnecting…"; }
+}
+async function reloadAll(){
+  const r = await api("/api/patients");
+  Object.assign(TARGETS, r.targets);
+  let changed = JSON.stringify(r.patients) !== JSON.stringify(S.patients) && S.cur==="census";
+  S.patients = r.patients;
+  try{ S.rev = await api("/api/reviewed?month=" + NOW_YM); }catch(e){}  // flow sheets ticked as reviewed this month
+  for(const pid of S.tabs){
+    const c = await api("/api/patient?id=" + pid);
+    const strip = x => JSON.stringify({...x, version:0});
+    if(!S.charts[pid] || strip(c) !== strip(S.charts[pid])){ S.charts[pid] = c; if(S.cur===pid) changed = true; }
+  }
+  if(changed || !S.loaded){ S.loaded = true; render(true); } else renderTabs();
+}
+$("#scannow").onclick = () => api("/api/scan", {method:"POST"}).then(poll);
+
+/* ---------- workspace tabs ---------- */
+function openChart(pid){
+  if(!S.tabs.includes(pid)) S.tabs.push(pid);
+  S.cur = pid;
+  api("/api/patient?id=" + pid).then(c => { Object.assign(TARGETS, c.targets); S.charts[pid] = c; render(); });
+  loadMeds(pid);
+  render();
+}
+function closeTab(pid){ S.tabs = S.tabs.filter(x => x!==pid); delete S.charts[pid]; if(S.cur===pid) S.cur = S.tabs.at(-1) || "census"; render(); }
+// the Al Borg labs tab is hidden (it is the owner's setup, not for other users): Ctrl+Alt+A shows / hides it on this PC
+// Al Borg is only for clinics the owner activated (signed code): S.alborgOk comes from /api/status
+const alborgShown = () => { try{ return !!S.alborgOk && localStorage.getItem("emr-alborg") === "1"; }catch(e){ return false; } };
+document.addEventListener("keydown", async e => {
+  if(e.ctrlKey && e.altKey && (e.key === "a" || e.key === "A")){
+    e.preventDefault();
+    if(S.viewer) return;
+    if(!S.alborgOk){  // not activated here: ask for the owner's activation code
+      const code = prompt("Al Borg is not activated for this clinic.\nPaste the activation code you received:");
+      if(!code) return;
+      try{ const r = await api("/api/alborg/activate", {method:"POST", body:JSON.stringify({code})});
+        if(r && r.note){ alert(r.note); return; }
+        S.alborgOk = true;
+        try{ localStorage.setItem("emr-alborg", "1"); }catch(err){}
+        alert("Al Borg activated. Open the Al Borg labs tab to enter your clinic's Al Borg login."); render(); }
+      catch(err){ alert(String(err)); }
+      return;
+    }
+    try{ localStorage.setItem("emr-alborg", alborgShown() ? "0" : "1"); }catch(err){}
+    if(!alborgShown() && S.cur === "alborg") S.cur = "census";
+    render();
+  }
+});
+function renderTabs(){
+  const t = [`<button class="wtab ${S.cur==="census"?"on":""}" data-t="census">☰ Census <span class="small muted">${S.patients.filter(p => p.core).length}</span></button>`,
+    ...(alborgShown() ? [`<button class="wtab ${S.cur==="alborg"?"on":""}" data-t="alborg">🧪 Al Borg labs</button>`] : []),
+    `<button class="wtab ${S.cur==="wecare"?"on":""}" data-t="wecare">🩺 WeCare</button>`];
+  for(const pid of S.tabs){ const c = S.charts[pid]; const p = S.patients.find(p => p.pid===pid);
+    t.push(`<button class="wtab ${S.cur===pid?"on":""}" data-t="${pid}">${esc((c && c.name) || (p && p.name) || pid)} <span class="x" data-x="${pid}">✕</span></button>`); }
+  $("#tabs").innerHTML = t.join("");
+}
+$("#tabs").onclick = e => { const x = e.target.closest("[data-x]"); if(x){ e.stopPropagation(); return closeTab(x.dataset.x); }
+  const b = e.target.closest("[data-t]"); if(b){ S.cur = b.dataset.t; render(); } };
+
+/* ---------- search ---------- */
+$("#search").addEventListener("input", () => { if(S.cur!=="census"){ S.cur = "census"; } render(); });
+$("#search").addEventListener("keydown", e => { if(e.key==="Enter"){ const l = filtered(); if(l.length===1) openChart(l[0].pid); else if(/^[12]\d{9}$/.test(e.target.value.trim())) openChart(e.target.value.trim()); } });
+
+/* ---------- census ---------- */
+let F = {status:"active", oor:false, sort:"name", stray:false, shift:"", doc:"", notrev:false};
+const SORTERS = {name:(a,b)=>String(a.name).localeCompare(String(b.name)), last:(a,b)=>String(b.last_tx||"").localeCompare(String(a.last_tx||"")),
+  docs:(a,b)=>(b.docs||0)-(a.docs||0), shift:(a,b)=>shiftOrder(a.shift||"~", b.shift||"~") || String(a.name).localeCompare(String(b.name))};
+const DAY_ORDER = ["sat","sun","mon","tue","wed","thu","fri"];
+const shiftOrder = (a, b) => { const k = s => { const m = String(s).toLowerCase(); const d = DAY_ORDER.findIndex(x => m.startsWith(x)); const n = (m.match(/(\d)/)||[])[1] || 9; return (d<0?9:d)*10 + +n; };
+  return k(a) - k(b) || String(a).localeCompare(String(b)); };
+const stOf = p => p.master ? (p.mstatus || "—") : "Not in the patient list";
+function filtered(){
+  const q = $("#search").value.trim().toLowerCase();
+  return S.patients.filter(p => (p.core || F.stray || /^\d{4,}$/.test(q)) && (!q || p.pid.includes(q) || String(p.name).toLowerCase().includes(q))
+    && (!F.status || q || stOf(p).toLowerCase() === F.status)
+    && (!F.shift || p.shift === F.shift) && (!F.doc || p["Primary physician"] === F.doc) && (!F.notrev || !S.rev[p.pid])
+    && (!F.oor || Object.entries(p.labs||{}).some(([t,[d,v]]) => flag(t,v))));
+}
+function renderCensus(){
+  let list = filtered();
+  list.sort(SORTERS[F.sort] || SORTERS.name);
+  const statuses = [...new Set(S.patients.filter(p => p.core).map(stOf))].sort((a,b) => (a==="Active"?-1:b==="Active"?1:a.localeCompare(b)));
+  if(F.status && !statuses.some(s => s.toLowerCase()===F.status) && statuses.length) F.status = "";
+  const ncore = S.patients.filter(p => p.core).length;
+  const lab = (p, t) => { const x = (p.labs||{})[t]; if(!x) return `<td></td>`; const f = flag(t, x[1]); return `<td class="num ${f}" title="${fmtD(x[0])}">${n1(x[1])}</td>`; };
+  const rows = list.slice(0, 1500).map(p => `<tr class="click" data-p="${p.pid}">
+    <td><b>${esc(p.name)}</b>${p.allergy?` <span class="pill hi" title="Allergy: ${esc(p.allergy)}">allergy</span>`:""}${p.Name && p.Name!==p.name ? `<div class="small muted">${esc(p.Name)}</div>`:""}</td>
+    <td class="small" style="font-family:Consolas,monospace">${p.pid}</td><td>${esc(p.gender||p.Gender||"")}</td><td class="num">${esc(p.Age||"")}</td>
+    <td><span class="pill ${/^active/i.test(stOf(p))?"ok":/not in/i.test(stOf(p))?"warn":""}">${esc(stOf(p))}</span>${p.Status?`<div class="small muted">${esc(p.Status)}</div>`:""}</td>
+    <td class="small">${esc(p.shift||"")}</td><td class="small">${esc(p["Primary physician"]||"")}</td>
+    <td>${fmtD(p.last_tx)}</td><td class="num">${p.sessions||""}</td>
+    ${lab(p,"Hemoglobin")}${lab(p,"Kt/V")}${lab(p,"Albumin")}${lab(p,"Phosphorus")}${lab(p,"Potassium")}
+    <td class="num">${p.docs||""}</td>
+    <td>${S.rev[p.pid] ? `<span class="pill ok" title="${esc(S.rev[p.pid].user)} · ${esc(S.rev[p.pid].ts)}">✓ reviewed</span>` : ""}</td></tr>`).join("");
+  $("#main").innerHTML = `<div class="census">
+    <div class="bar"><h2>Patient census</h2>
+      <select id="fst" title="Status from the Swidi DB master list"><option value="">All statuses</option>${statuses.map(s => `<option value="${esc(s.toLowerCase())}" ${F.status===s.toLowerCase()?"selected":""}>${esc(s)} (${S.patients.filter(p => p.core && stOf(p)===s).length})</option>`).join("")}</select>
+      <select id="fshift"><option value="">All shifts</option>${[...new Set(S.patients.filter(p => p.core && p.shift).map(p => p.shift))].sort(shiftOrder)
+        .map(s => `<option ${F.shift===s?"selected":""}>${esc(s)}</option>`).join("")}</select>
+      <select id="fdoc"><option value="">All physicians</option>${[...new Set(S.patients.filter(p => p.core && p["Primary physician"]).map(p => p["Primary physician"]))].sort()
+        .map(s => `<option ${F.doc===s?"selected":""}>${esc(s)}</option>`).join("")}</select>
+      <label><input type="checkbox" id="foor" ${F.oor?"checked":""}> Out-of-target labs only</label>
+      <select id="fsort"><option value="name">Sort: name</option><option value="last" ${F.sort==="last"?"selected":""}>Sort: last session</option><option value="docs" ${F.sort==="docs"?"selected":""}>Sort: documents</option><option value="shift" ${F.sort==="shift"?"selected":""}>Sort: shift</option></select>
+      <label title="Patients whose KPI flow sheet is not yet ticked as reviewed for ${ymName(NOW_YM)}"><input type="checkbox" id="fnotrev" ${F.notrev?"checked":""}> Not reviewed this month (${S.patients.filter(p => p.core && stOf(p)==="Active" && !S.rev[p.pid]).length})</label>
+      <label title="IDs that appear only in a file name or a tracker sheet, not in any clinical extract or patient folder"><input type="checkbox" id="fstray" ${F.stray?"checked":""}> Show other IDs found (${S.patients.length-ncore})</label>
+      <span class="muted">${list.length} of ${ncore} patients</span></div>
+    <div class="card scroll" style="flex:1">${S.patients.length ? `<table class="g"><thead><tr><th>Patient</th><th>ID</th><th>Sex</th><th>Age</th><th>Status</th><th>Shift</th><th>Physician</th>
+      <th>Last session</th><th>Sessions</th><th>Hb</th><th>Kt/V</th><th>Alb</th><th>P</th><th>K</th><th>Docs</th><th>${MONTHS[+NOW_YM.slice(5)-1]} review</th></tr></thead><tbody>${rows}</tbody></table>`
+      : `<div class="empty">Preparing the patient list (about a minute the first time). It appears here by itself — no need to refresh.</div>`}</div></div>`;
+  $("#fst").onchange = e => { F.status = e.target.value; render(); };
+  $("#foor").onchange = e => { F.oor = e.target.checked; render(); };
+  $("#fsort").onchange = e => { F.sort = e.target.value; render(); };
+  $("#fshift").onchange = e => { F.shift = e.target.value; render(); };
+  $("#fdoc").onchange = e => { F.doc = e.target.value; render(); };
+  $("#fnotrev").onchange = e => { F.notrev = e.target.checked; render(); };
+  // name suggestions while typing in the search box (current filters apply)
+  let dl = document.getElementById("names"); if(!dl){ dl = document.createElement("datalist"); dl.id = "names"; document.body.appendChild(dl); $("#search").setAttribute("list", "names"); }
+  dl.innerHTML = S.patients.filter(p => p.core).slice(0, 3000).map(p => `<option value="${esc(p.name)}">${p.pid}</option>`).join("");
+  $("#fstray").onchange = e => { F.stray = e.target.checked; render(); };
+  $("#main tbody") && ($("#main tbody").onclick = e => { const tr = e.target.closest("[data-p]"); if(tr) openChart(tr.dataset.p); });
+}
+
+
+/* ---------- prescriptions ---------- */
+S.rx = {};
+const lsGet = k => { try{ return localStorage.getItem(k) || ""; }catch(e){ return ""; } };
+const lsSet = (k, v) => { try{ localStorage.setItem(k, v); }catch(e){} };
+// suggestions for a new (non-chronic) prescription; the patient's own meds are offered too
+const ACUTE = ["Amoxicillin / clavulanate 1 g tablet","Cefuroxime 500 mg tablet","Ciprofloxacin 500 mg tablet","Azithromycin 500 mg tablet",
+  "Clarithromycin 500 mg tablet","Metronidazole 500 mg tablet","Doxycycline 100 mg capsule","Cephalexin 500 mg capsule","Nitrofurantoin 100 mg capsule",
+  "Vancomycin 1 g IV (after dialysis)","Cefazolin 2 g IV (after dialysis)","Ceftazidime 1 g IV (after dialysis)","Fluconazole 150 mg capsule",
+  "Paracetamol 500 mg tablet","Paracetamol 1 g IV","Tramadol 50 mg capsule","Omeprazole 20 mg capsule","Pantoprazole 40 mg tablet",
+  "Ondansetron 4 mg tablet","Metoclopramide 10 mg tablet","Domperidone 10 mg tablet","Lactulose syrup","Senna 7.5 mg tablet","Loperamide 2 mg capsule",
+  "Chlorpheniramine 4 mg tablet","Loratadine 10 mg tablet","Cetirizine 10 mg tablet","Hydroxyzine 25 mg tablet","Mupirocin 2% ointment",
+  "Fusidic acid 2% cream","Lidocaine / prilocaine cream (EMLA)","Prednisolone 5 mg tablet","Colchicine 0.5 mg tablet","Calcium polystyrene sulfonate sachet",
+  "Sodium bicarbonate 500 mg tablet","Folic acid 5 mg tablet","Vitamin D3 50,000 IU capsule","Alteplase catheter lock 2 mg"];
+function rxState(c, pid){
+  if(!S.rx[pid]){
+    // a new prescription starts blank: it is for medicines the patient does not already have on the chronic list
+    S.rx[pid] = {items:[{on:true, med:"", dose:"", freq:"", dur:"", qty:""}], dx:"", notes:"", prescriber:lsGet("emr-prescriber")};
+  }
+  return S.rx[pid];
+}
+function rxBuilder(c, pid, mx){
+  const hist = (mx.rx||[]);
+  const histHtml = hist.length ? `<details style="margin-top:8px"><summary>${hist.length} earlier prescription${hist.length>1?"s":""}</summary>${hist.map(r =>
+    `<div class="small" style="padding:4px 0;border-bottom:1px dashed var(--line)">${esc(r.created)} · ${esc(r.prescriber||"")} · ${r.items.length} item(s) <button class="btn" data-rxprint="${r.id}">Reprint</button></div>`).join("")}</details>` : "";
+  if(!S.rxOpen[pid]) return `<div class="card" style="margin-bottom:12px"><h3>Prescriptions <button class="btn" data-rxnew="1">＋ New prescription</button></h3><div class="b">${hist.length?"":"<span class='muted small'>None written in Clinic EMR yet.</span>"}${histHtml}</div></div>`;
+  const st = rxState(c, pid);
+  const inp = (i, k, w) => `<input data-rxi="${i}" data-rxk="${k}" value="${esc(st.items[i][k])}" style="width:${w}"${k==="med"?` list="rxlist" placeholder="Type a medicine…"`:""}>`;
+  const current = [...c.home_meds.items.map(m => m.med), ...c.hd_meds.items.map(m => m.med)];
+  return `<div class="card" style="margin-bottom:12px;border:2px solid var(--accent)"><h3>New prescription <span><button class="btn" data-rxcancel="1">Cancel</button></span></h3><div class="b">
+    <table class="g"><thead><tr><th></th><th>Medication</th><th>Dose</th><th>Frequency / how to take</th><th>Duration</th><th>Qty</th></tr></thead><tbody>
+    ${st.items.map((it, i) => `<tr><td><input type="checkbox" data-rxi="${i}" data-rxk="on" ${it.on?"checked":""}></td><td>${inp(i,"med","100%")}</td><td>${inp(i,"dose","110px")}</td>
+      <td>${inp(i,"freq","100%")}</td><td>${inp(i,"dur","90px")}</td><td>${inp(i,"qty","60px")}</td></tr>`).join("")}</tbody></table>
+    <datalist id="rxlist">${[...ACUTE, ...current].map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+    <div style="display:flex;gap:8px;align-items:center;margin:6px 0"><button class="btn" data-rxadd="1">＋ Add another medicine</button>
+      ${current.length ? `<select data-rxpick="1"><option value="">＋ Also renew one of the current meds…</option>${current.map((m, i) => `<option value="${i}">${esc(m)}</option>`).join("")}</select>` : ""}</div>
+    <div class="kvgrid" style="margin-top:6px;grid-template-columns:120px 1fr;gap:6px 10px">
+      <span>Diagnosis</span><input data-rxf="dx" value="${esc(st.dx)}">
+      <span>Notes</span><input data-rxf="notes" value="${esc(st.notes)}">
+      <span>Prescriber</span><input data-rxf="prescriber" value="${esc(st.prescriber)}" placeholder="Dr. …"></div>
+    ${st.check ? (st.check.loading ? `<div class="small muted" style="margin-top:8px">Checking the new medicines against the current list online…</div>`
+      : `<div style="margin-top:8px">${st.check.duplicates.length ? `<div class="small"><span class="pill warn">Already on the list</span> ${st.check.duplicates.map(esc).join(", ")}</div>` : ""}
+         ${st.check.alerts.length ? st.check.alerts.map(a => `<div class="small" style="padding:4px 0"><span class="pill ${a.severity==="high"?"hi":a.severity==="moderate"?"warn":""}">${esc(a.severity)}</span> <b>${esc(a.a)} ↔ ${esc(a.b)}</b> – ${esc(a.text.slice(0,260))}</div>`).join("")
+           : `<div class="small"><span class="pill ok">No interaction found</span> between the new medicines and the current list${st.check.online?"":" (offline – saved results only)"}.</div>`}</div>`) : ""}
+    <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px"><button class="btn" data-rxcheck="1">Check interactions</button>
+      <button class="btn" data-rxprint="new" style="border-color:var(--accent);color:var(--accent);font-weight:600">Print & save</button></div></div></div>`;
+}
+function printRx(c, rx, clinic){
+  const P = k => (c.profile[k]||{}).v, M = k => c.master ? c.master.row[k] : null;
+  const w = window.open("", "_blank", "width=820,height=1000");
+  if(!w){ alert("Allow pop-ups for Clinic EMR to print."); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Prescription – ${esc(c.name)}</title><style>
+    body{font:13px/1.5 "Segoe UI",Arial,sans-serif;margin:28px 36px;color:#111}h1{font-size:20px;margin:0}h2{font-size:15px;margin:18px 0 6px}
+    .hd{display:flex;justify-content:space-between;border-bottom:2px solid #123a63;padding-bottom:8px}.muted{color:#555}
+    table{width:100%;border-collapse:collapse;margin-top:6px}td,th{border:1px solid #bbb;padding:6px 8px;text-align:left;vertical-align:top}th{background:#eef2f7}
+    .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;margin-top:10px}.al{color:#b00020;font-weight:600}
+    .sig{margin-top:50px;display:flex;justify-content:space-between}.sig div{border-top:1px solid #333;width:40%;padding-top:4px}
+    @media print{button{display:none}}</style></head><body>
+    <div class="hd"><div><h1>${esc(clinic||"")}</h1><div class="muted">Prescription</div></div><div class="muted">Date: ${esc(rx.created || new Date().toLocaleDateString("en-GB"))}</div></div>
+    <div class="grid"><div><b>Patient:</b> ${esc(c.name)}</div><div><b>ID:</b> ${esc(c.pid)}</div><div><b>Age / sex:</b> ${esc(P("Age")||"")} ${esc(c.ident.gender||P("Gender")||"")}</div>
+      <div><b>Diagnosis:</b> ${esc(rx.dx||"End-stage kidney disease on haemodialysis")}</div><div class="al">Allergy: ${esc(M("Allergy")||"none recorded")}</div><div></div></div>
+    <h2>Rx</h2><table><thead><tr><th>#</th><th>Medication</th><th>Dose</th><th>Frequency / how to take</th><th>Duration</th><th>Qty</th></tr></thead><tbody>
+    ${rx.items.map((it, i) => `<tr><td>${i+1}</td><td>${esc(it.med)}</td><td>${esc(it.dose)}</td><td>${esc(it.freq)}</td><td>${esc(it.dur)}</td><td>${esc(it.qty)}</td></tr>`).join("")}</tbody></table>
+    ${rx.notes ? `<p><b>Notes:</b> ${esc(rx.notes)}</p>` : ""}
+    <div class="sig"><div>Prescriber: ${esc(rx.prescriber||"")}</div><div>Signature & stamp</div></div>
+    <p style="text-align:center;margin-top:24px"><button onclick="print()">Print</button></p></body></html>`);
+  w.document.close();
+  setTimeout(() => { try{ w.focus(); w.print(); }catch(e){} }, 300);
+}
+
+/* ---------- charts (inline SVG) ---------- */
+function lineChart(series, {band=null, h=170, fmt=v=>v}={}){
+  const pts = series.flatMap(s => s.data); if(pts.length < 2) return `<div class="empty small" style="padding:20px">Not enough data for a trend yet.</div>`;
+  const W = 640, P = {l:38,r:10,t:10,b:22};
+  const xs = pts.map(p => +new Date(p[0])), ys = pts.map(p => p[1]).concat(band ? band.filter(v => v!=null) : []);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs); if(x0===x1){ x0 -= 864e5; x1 += 864e5; }
+  let y0 = Math.min(...ys), y1 = Math.max(...ys); const pad = (y1-y0)*.12 || 1; y0 -= pad; y1 += pad;
+  const X = t => P.l + (t-x0)/(x1-x0)*(W-P.l-P.r), Y = v => P.t + (1-(v-y0)/(y1-y0))*(h-P.t-P.b);
+  let g = "";
+  if(band){ const a = band[0]!=null ? band[0] : y0, b = band[1]!=null ? band[1] : y1;
+    g += `<rect x="${P.l}" width="${W-P.l-P.r}" y="${Y(Math.min(b,y1))}" height="${Math.max(0, Y(Math.max(a,y0))-Y(Math.min(b,y1)))}" fill="var(--band)"/>`; }
+  for(let i=0;i<=3;i++){ const v = y0 + (y1-y0)*i/3; g += `<line x1="${P.l}" x2="${W-P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${P.l-5}" y="${Y(v)+4}" text-anchor="end" font-size="10" fill="var(--muted)">${fmt(Math.round(v*10)/10)}</text>`; }
+  const ticks = 4; for(let i=0;i<=ticks;i++){ const t = x0 + (x1-x0)*i/ticks; g += `<text x="${X(t)}" y="${h-6}" text-anchor="middle" font-size="10" fill="var(--muted)">${new Date(t).toLocaleDateString("en-GB",{day:"2-digit",month:"short"})}</text>`; }
+  for(const s of series){ const d = [...s.data].sort((a,b) => new Date(a[0])-new Date(b[0]));
+    if(!d.length) continue;
+    g += `<polyline fill="none" stroke="${s.color}" stroke-width="2" ${s.dash?'stroke-dasharray="4 3"':""} points="${d.map(p => X(+new Date(p[0]))+","+Y(p[1])).join(" ")}"/>`;
+    if(!s.dash) g += d.map(p => `<circle cx="${X(+new Date(p[0]))}" cy="${Y(p[1])}" r="2.6" fill="${s.color}"><title>${fmtD(p[0])}: ${p[1]}</title></circle>`).join(""); }
+  return `<svg class="ch" viewBox="0 0 ${W} ${h}" role="img">${g}</svg>`;
+}
+const legend = items => `<div class="chlegend">${items.map(([c,l,d]) => `<span><i style="background:${c};${d?"opacity:.6":""}"></i>${l}</span>`).join("")}</div>`;
+
+/* ---------- generic table ---------- */
+function table(rows, cols, opts={}){
+  if(!rows.length) return `<div class="empty">${opts.empty || "Nothing found in the extracts yet."}</div>`;
+  cols = cols || [...new Set(rows.flatMap(r => Object.keys(r)))].map(k => [k, k]);
+  return `<table class="g"><thead><tr>${cols.map(c => `<th>${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i) =>
+    `<tr ${opts.click?`class="click" data-i="${i}"`:""}>${cols.map(c => { const v = typeof c[2]==="function" ? c[2](r) : esc(n1(r[c[0]]));
+      return `<td class="${c[3]||""}">${v}</td>`; }).join("")}</tr>`).join("")}</tbody></table>`;
+}
+const srcCell = r => `<span class="small muted" title="${esc(r.file)}">${esc((r.file||"").slice(0,28))}</span>`;
+
+/* ---------- patient chart ---------- */
+const ACTS = [["sum","Summary"],["kpi","KPI flow sheet"],["review","Data review"],["hist","History"],["enc","Encounters"],["flow","Dialysis flowsheet"],["labs","Results"],["meds","Medications"],["access","Vascular access"],["wecare","WeCare"],
+  ["ic","Infection control"],["hosp","Hospitalizations"],["excl","Exclusions"],["docs","Documents"],["prof","Profile"],["other","Other extracts"]];
+
+function renderChart(pid){
+  const c = S.charts[pid];
+  if(!c){ $("#main").innerHTML = `<div class="empty">Loading chart…</div>`; return; }
+  const sub = S.sub[pid] || "sum";
+  const P = k => (c.profile[k]||{}).v;
+  const last = c.sessions[0];
+  const initials = String(c.name).split(/[\s,]+/).filter(Boolean).slice(0,2).map(w => w[0]).join("").toUpperCase();
+  const evg = g => c.events.filter(e => e.group===g).length;
+  const counts = {review:(c.issues||[]).length, enc:c.events.length, flow:c.sessions.length, labs:new Set(c.labs.map(l => l.date)).size, meds:c.home_meds.items.length + c.hd_meds.items.length,
+    access:c.access_machine.length + c.access_grade.length + evg("Vascular access"), wecare:(c.wecare||[]).length, ic:c.serology.length + c.vaccines.length, hosp:c.hosp.length + evg("Hospitalizations"),
+    excl:c.exclusions.length, notes:c.notes.length, docs:c.docs.length, other:Object.keys(c.extra).length};
+  const kv = (k, v) => v==null||v==="" ? "" : `<div class="kv"><span>${esc(k)}</span><span>${esc(v)}</span></div>`;
+  const comorb = Object.entries(c.comorb).filter(([k,v]) => /^(y|yes|true|1|htn|dm)/i.test(String(v.v).trim())).map(([k]) => k);
+  const activeExcl = c.exclusions.filter(e => e.active);
+  const M = k => { const v = c.master ? c.master.row[k] : null; return v==null || v==="" || v==="0" || v==="#N/A" ? null : v; };
+  const mst = M("Status");
+  const dx = ["Primary Diangosis","Diangosis_2","Diangosis_3","Diangosis_4","Past Transplant","Past PD"].map(M).filter(Boolean);
+  const problems = [...new Set([...dx, ...comorb])];
+  const story = `<div class="story">
+    ${M("Allergy") ? `<div class="pill hi" style="display:block;border-radius:5px;padding:6px 8px;margin-bottom:10px;font-size:12px">⚠ Allergy: ${esc(M("Allergy"))}</div>` : `<div class="small muted" style="margin-bottom:8px">No allergy recorded in Swidi DB</div>`}
+    ${(() => { const mx = S.mx[pid] || {}; const h = (mx.alerts||[]).filter(a => a.severity==="high").length, m = (mx.alerts||[]).filter(a => a.severity==="moderate").length, r = (mx.reviews||[]).filter(x => x.severity!=="low").length;
+      return h || m || r ? `<div class="small" style="margin-bottom:8px;cursor:pointer" data-gomeds="1">${h?`<span class="pill hi">${h} high interaction${h>1?"s":""}</span> `:""}${m?`<span class="pill warn">${m} moderate</span> `:""}${r?`<span class="pill lo">${r} med review${r>1?"s":""}</span>`:""}</div>` : ""; })()}
+    ${(c.issues||[]).length ? `<div class="small" style="margin-bottom:8px;cursor:pointer" data-goreview="1"><span class="pill warn">${c.issues.length} data issue${c.issues.length>1?"s":""} to review</span></div>` : ""}
+    <div class="avatar">${esc(initials||"?")}</div>
+    <div class="nm">${esc(c.name)}</div>${M("Arabic_Name")?`<div dir="rtl" class="small">${esc(M("Arabic_Name"))}</div>`:""}<div class="id">${pid}</div>
+    ${mst ? `<span class="pill ${/^active/i.test(mst)?"ok":"warn"}" title="Swidi DB">${esc(mst)}</span> ` : `<span class="pill warn">Not in Swidi DB</span> `}
+    ${P("Status") ? `<span class="pill">${esc(P("Status"))}</span>`:""}
+    ${M("cause")||M("End Date") ? `<div class="small muted">${esc(M("cause")||"")} ${fmtD(M("End Date"))}</div>`:""}
+    ${M("Hi risk consent") ? `<div class="small" style="margin-top:4px"><span class="pill warn">High risk</span> ${esc(M("Hi risk consent"))}</div>`:""}
+    <div class="sec">Patient</div>
+    ${kv("Sex", c.ident.gender || P("Gender") || M("Sex"))}${kv("Age", P("Age"))}${kv("DOB", fmtD(P("Date of birth")))}
+    ${kv("Blood group", [P("Blood group"),P("Rh")].filter(Boolean).join(" "))}${kv("In clinic since", fmtD(P("Present since") || M("Join")))}
+    ${kv("Started HD", fmtD(P("Started HD")))}${kv("Cause of ESRD", P("Cause of ESRD"))}${kv("Physician", P("Primary physician") || M("1ry_physician"))}
+    <div class="sec">Dialysis</div>
+    ${last ? kv("Modality", last.mod) + kv("Shift", (last.shift||"").replace(/\s+/g," ")) + kv("Dry weight", last.dry_wt && last.dry_wt+" kg") + kv("Last session", fmtD(last.date)) + kv("Dialysate", last.conc) : `<div class="muted small">No sessions in the extracts yet.</div>`}
+    ${c.access_machine[0] ? kv("Access", c.access_machine[0].all["Access Type"]) : ""}
+    ${kv("Transplant", P("Transplant status"))}
+    ${problems.length ? `<div class="sec">Problem list</div><div class="small">${problems.map(esc).join(" · ")}</div>`:""}
+    ${activeExcl.length ? `<div class="sec">Active exclusions</div>${activeExcl.slice(0,6).map(e => `<div class="small"><span class="pill warn">${esc(e.code||"")}</span> ${esc((e.text||"").slice(0,60))}</div>`).join("")}`:""}
+  </div>`;
+  const acts = `<div class="acts">${ACTS.map(([k,l]) => `<button data-s="${k}" class="${sub===k?"on":""}">${l}${counts[k]?`<span class="c">${counts[k]}</span>`:""}</button>`).join("")}</div>`;
+  $("#main").innerHTML = `<div class="ws">${story}<div class="act">${acts}<div class="pane" id="pane"></div></div></div>`;
+  $(".acts").onclick = e => { const b = e.target.closest("[data-s]"); if(b){ S.sub[pid] = b.dataset.s; renderChart(pid); } };
+  $(".story").onclick = e => { if(e.target.closest("[data-gomeds]")){ S.sub[pid] = "meds"; renderChart(pid); }
+    if(e.target.closest("[data-goreview]")){ S.sub[pid] = "review"; renderChart(pid); } };
+  $("#pane").innerHTML = (VIEWS[sub] || VIEWS.sum)(c, pid);
+  (HOOKS[sub] || (()=>{}))(c, pid);
+}
+
+function labSeries(c, test){ return c.labs.filter(l => l.test===test && l.v!=null).map(l => [l.date, l.v]); }
+function latestLabs(c){
+  const m = {};
+  for(const l of c.labs){ (m[l.test] = m[l.test] || []).push(l); }
+  return m;
+}
+
+const EV_COLORS = {"Vascular access":"warn","Unit admission referrals & transfers":"lo","Holiday / visiting referrals":"lo","Hospitalizations":"hi","Consents & refusals":"","Assessments & meetings":"ok"};
+function eventsTable(evs, empty){
+  return table(evs, [["date","Date",r=>fmtD(r.date)],["group","Type",r=>`<span class="pill ${EV_COLORS[r.group]||""}">${esc(r.group)}</span>`],
+    ["action","Event",r=>`<b>${esc(r.action)}</b>`],["detail","Details","","wrap"],["hospital","Hospital"],
+    ["name","Document",r=>`<a href="#" data-doc="${r.fid}" class="small" title="real file: ${esc(r.name)}">${esc(r.std||r.name)}</a>`]], {empty});
+}
+// VAC documents -> episodes: a referral opens an episode for a procedure; approvals and reports for the same kind of
+// procedure within 120 days belong to it. Words of the patient's own name are dropped from the procedure.
+const VAC_PROCS = [["AVF creation", /avf.*creat|creat.*avf|fistula creat/i], ["AVG creation", /avg.*(creat|insert)|graft/i],
+  ["AVF ligation", /ligat/i], ["Steal syndrome", /steal/i], ["Thrombectomy", /thromb/i], ["Angioplasty", /angioplast|pta|stent/i],
+  ["Fistulogram", /fistulogra|angiogra|venogra/i], ["CVC exchange", /cvc.*exchang|exchang/i], ["CVC removal", /cvc.*remov|remov/i],
+  ["CVC insertion", /cvc|permcath|catheter|insert/i], ["AVF", /avf|fistula/i], ["AVG", /avg/i]];
+/* ---------- WeCare (ServiceDesk Plus) requests for this patient: VAC procedures, approvals, referrals, reports ---------- */
+const WC_STATUS = s => /complet|closed|resolved/i.test(s||"") ? "ok" : /approved/i.test(s||"") ? "lo" : /pending|open|progress|hold/i.test(s||"") ? "warn" : /reject|cancel/i.test(s||"") ? "hi" : "";
+// an exclusion on a WeCare request: its 'Exclusion reason' field, or (MOH exclusion requests) an exclusion code /
+// wording in 'Reason for referral'
+const wcExcl = r => { const exf = Array.isArray(r.exclusion) ? r.exclusion : (r.exclusion_fields || []);  // chart rows / worklist rows
+  const g = k => (exf.find(x => x[0]===k) || (r.vac || []).find(x => x[0]===k) || [])[1];
+  const reason = g("Exclusion reason") || (/exclu|dvexc|vac-?ex/i.test(g("Reason for referral")||"") ? g("Reason for referral") : null);
+  return reason ? {reason, evidence: g("DVEXC 002/003 evidence")} : null; };
+const WC_KEY = ["Request type","Reason for referral","Main procedure category","Approved primary procedure","Approved secondary procedure","Approved tertiary procedure"];
+// WeCare files sorted by what they are (VAC approvals arrive as attached letters, so the name tells the type)
+const WC_DOC_TYPES = [["Referrals", /referr|\bref\b|request|wecare form|vac ref/i],
+  ["Approvals", /approv|authori[sz]|pre-?auth|\bauth\b|moh|cchi|tawuniya|bupa|medgulf|insur|eligib/i],
+  ["Reports", /report|venogram|fistulo|angio|duplex|doppler|operat|\bop\b|procedure|discharge|summary|surgery|surgical|perm ?cath|catheter|echo|ecg|ekg|lab|culture|ct\b|mri|x-?ray|us\b|ultrasound|histo/i]];
+const wcDocType = name => (WC_DOC_TYPES.find(([, rx]) => rx.test(name || "")) || ["Other"])[0];
+const WC_SECTIONS = [
+  ["Cause of referral", ["Request type","Reason for referral","Main procedure category","Driving force","Requested date","Requested intervention date"]],
+  ["Approved", ["Approved primary procedure","Approved secondary procedure","Approved tertiary procedure","Other procedure"]],
+  ["What was done", ["Was intervention done?","Real operation date","Place of procedure","Primary operator","Post-surgery primary procedure","Post-surgery secondary procedure","Post-surgery tertiary procedure","Procedure outcome","Complications","Procedure comment","Serious / critical event"]],
+  ["Access", ["Current primary access","Primary access function","Secondary access type","Secondary access function"]],
+];
+// a request's fields as one map, without WeCare's empty placeholders ('Not-Auth' = not filled in)
+const WC_BLANK = v => !v || /^(not[- ]?auth|none|n\/?a|-|null)$/i.test(String(v).trim());
+function wcMap(r){
+  const d = (S.wcDet || {})[r.id];
+  const f = new Map((r.vac || []).filter(([, v]) => !WC_BLANK(v)));
+  if(d && d.vac) for(const [k, v] of d.vac) if(!f.has(k) && !WC_BLANK(v)) f.set(k, v);
+  return f;
+}
+/* the request's name = what happened, like the document renamer: done -> post-surgery procedures, place, date;
+   approved -> approved procedures; exclusion -> its reason; else what was requested. WeCare's own subject is kept beside it. */
+function wcTitle(r){
+  const f = wcMap(r), g = k => f.get(k);
+  const clean = s => String(s).replace(/\([^)]*\)/g, "").replace(/OUTSOURCE\s*_\s*/ig, "").replace(/\b([A-Z]{2,}\d+)\s*-\s*/g, "$1 ")
+    .replace(/\s*,\s*/g, ", ").replace(/\s*_\s*/g, " ").replace(/\s{2,}/g, " ").replace(/[\s,;-]+$/, "").trim();
+  const procs = keys => keys.map(g).filter(v => !WC_BLANK(v)).flatMap(v => String(v).split(/\s*[;,]\s*(?=[A-Z]{2,}\d)/)).map(clean).filter(Boolean);
+  const list = ps => [...new Set(ps)].slice(0, 2).join(" + ") + (new Set(ps).size > 2 ? ` +${new Set(ps).size - 2}` : "");
+  const ex = wcExcl(r);
+  if(ex) return {kind:"exclusion", text:"Exclusion · " + clean(ex.reason)};
+  const post = procs(["Post-surgery primary procedure","Post-surgery secondary procedure","Post-surgery tertiary procedure"]);
+  const appr = procs(["Approved primary procedure","Approved secondary procedure","Approved tertiary procedure"]);
+  const place = g("Place of procedure"), when = String(g("Real operation date") || "").split(" ")[0];
+  if(/^yes/i.test(g("Was intervention done?") || "") && (post.length || appr.length))
+    return {kind:"done", text:`✔ Done · ${list(post.length ? post : appr)}${place ? " · " + clean(place) : ""}${when ? " · " + when : ""}`};
+  if(appr.length) return {kind:"approved", text:"Approved · " + list(appr)};
+  const req = procs(["Reason for referral"]);
+  if(req.length) return {kind:"requested", text:"Requested · " + list(req)};
+  return {kind:"other", text: r.subject || g("Request type") || "WeCare request"};
+}
+
+function wecareCard(pid, r){
+  const d = (S.wcDet = S.wcDet || {})[r.id];
+  // the list has most fields; the request's own page adds the multi-select / long-text ones
+  const blank = v => !v || /^not[- ]?auth$/i.test(String(v).trim());  // 'Not-Auth' = WeCare's "not filled in"
+  const f = new Map(r.vac.filter(([, v]) => !blank(v))); if(d && d.vac) for(const [k, v] of d.vac) if(!f.has(k) && !blank(v)) f.set(k, v);
+  const ex = wcExcl(r), nm = wcTitle(r);
+  // who approved it and when (from WeCare's history) - shown in the Approved box instead of a full timeline
+  const approvals = d && !d.error ? (d.timeline || []).filter(e => e.approval) : [];
+  const section = ([title, keys]) => { const ks = keys.filter(k => f.has(k));
+    const extra = title === "Approved" && approvals.length ? `<div class="small" style="margin-top:6px;color:var(--ok)">${approvals.map(e =>
+      `✔ Approved ${esc(fmtD(e.when.slice(0, 10)))} by ${esc(e.by || "")}${e.site ? ` (${esc(e.site)})` : ""}`).join("<br>")}</div>` : "";
+    if(!ks.length && !extra) return "";
+    return `<div class="histbox"><b>${title}</b><div class="kvgrid" style="margin-top:4px;grid-template-columns:230px 1fr">${ks.map(k =>
+      `<span>${esc(k)}</span><b style="font-weight:${title==="Approved"?700:500}">${esc(f.get(k))}</b>`).join("")}</div>${extra}</div>`; };
+  const docs = d && !d.error ? d.attachments : [];
+  const groups = ["Referrals","Approvals","Reports","Other"].map(t => [t, docs.filter(a => wcDocType(a.name) === t)]).filter(([, l]) => l.length);
+  const viewing = S.wcView && S.wcView.startsWith(r.id + "|");
+  return `<div class="card" id="wc-${r.id}" style="margin-bottom:12px;border-left:4px solid var(--${WC_STATUS(r.status)||"line"})"><div class="b">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${fmtD(r.created)}</b><span class="muted small">#${r.id}</span>
+      <b style="font-size:14px">${esc(nm.text)}</b><span class="pill ${WC_STATUS(r.status)}">${esc(r.status||"")}</span>
+      <span class="small muted" title="the request's subject in WeCare">WeCare: ${esc(r.subject||"")}</span>
+      ${r.approval_status ? `<span class="pill">approval: ${esc(r.approval_status)}</span>` : ""}${ex ? `<span class="pill warn" title="${esc(ex.reason)}">exclusion</span>` : ""}
+      <span class="small muted">· by ${esc(r.requester||"–")}${r.updated ? " · updated " + fmtD(r.updated) : ""}</span></div>
+    <div style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:10px">${WC_SECTIONS.map(section).join("")}</div>
+    <div class="histbox" style="margin-top:10px"><b>Referrals, approvals & reports</b>
+      ${!d ? `<span class="small muted"> · loading from WeCare…</span>` : d.error ? `<div class="small" style="color:var(--hi)">${esc(d.error)}</div>`
+        : !docs.length ? `<span class="small muted"> · no files attached in WeCare</span>`
+        : `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px;margin-top:4px">${groups.map(([t, l]) => `<div><div class="small muted" style="font-weight:600">${t} (${l.length})</div>
+            ${l.map(a => `<div style="padding:2px 0"><a href="#" data-wcf="${r.id}|${a.id}" style="${S.wcView===r.id+"|"+a.id?"font-weight:700":""}">📄 ${esc(a.name)}</a> <span class="small muted">${esc(a.size||"")}</span></div>`).join("")}</div>`).join("")}</div>`}
+      ${viewing ? `<div style="margin-top:6px"><a href="#" data-wcf="${S.wcView}" class="small">✕ close</a><iframe src="/api/wecare/file?rid=${r.id}&aid=${encodeURIComponent(S.wcView.split("|")[1])}" style="width:100%;height:760px;border:1px solid var(--line);border-radius:6px;margin-top:4px;background:#fff"></iframe></div>` : ""}</div>
+    ${d && !d.error && d.approvals.length ? `<div class="histbox" style="margin-top:10px"><b>Approvals recorded in WeCare</b><table class="g" style="margin-top:4px"><thead><tr><th>Level</th><th>Approver</th><th>Status</th><th>Sent</th><th>Acted</th><th>Comment</th></tr></thead><tbody>
+      ${d.approvals.map(a => `<tr><td>${esc(a.level??"")}</td><td>${esc(a.approver||"")}</td><td><span class="pill ${/approv/i.test(a.status||"")?"ok":/reject|denied/i.test(a.status||"")?"hi":"warn"}">${esc(a.status||"")}</span></td><td>${fmtD(a.sent)}</td><td>${fmtD(a.acted)}</td><td class="wrap">${esc(a.comment||"")}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    ${d && !d.error && d.notes.length ? `<div class="histbox" style="margin-top:10px"><b>Notes</b>${d.notes.map(n => `<div class="small" style="padding:4px 0;border-bottom:1px dashed var(--line)"><span class="muted">${fmtD(n.when)} · ${esc(n.by||"")}</span><div>${esc(String(n.text||"").replace(/<[^>]+>/g, " "))}</div></div>`).join("")}</div>` : ""}
+    ${d && d.description ? `<details class="histbox" style="margin-top:10px"><summary><b>Request description</b></summary><div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(String(d.description).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " "))}</div></details>` : ""}
+  </div></div>`;
+}
+// every request's documents / approvals / notes load by themselves (one at a time, then kept for the session)
+function wecareLoadAll(pid, rows){
+  S.wcDet = S.wcDet || {}; S.wcQ = S.wcQ || {};
+  const todo = rows.filter(r => !S.wcDet[r.id] && !S.wcQ[r.id]);
+  if(!todo.length) return;
+  todo.forEach(r => S.wcQ[r.id] = true);
+  (async () => { for(const r of todo){
+    try{ S.wcDet[r.id] = await api("/api/wecare/request?id=" + r.id); }catch(err){ S.wcDet[r.id] = {error: "Could not read WeCare: " + err}; }
+    if(S.cur === pid && ["wecare","access"].includes(S.sub[pid])) wcRerender(pid);
+  } })();
+}
+async function wecareClick(pid, e){
+  const a = e.target.closest("[data-wcf]");
+  if(!a) return false;
+  e.preventDefault(); S.wcView = S.wcView === a.dataset.wcf ? null : a.dataset.wcf; wcRerender(pid); return true;
+}
+// redraw the chart where it was (documents arrive one by one - the page must not jump to the top)
+function wcRerender(pid){ const p = $("#pane"), top = p ? p.scrollTop : 0; renderChart(pid); const q = $("#pane"); if(q) q.scrollTop = top; }
+
+function vacEpisodes(c){
+  const nameWords = new Set(String(c.name).toLowerCase().split(/[\s,]+/).filter(w => w.length > 2));
+  const clean = d => String(d||"").split(/\s+/).filter(w => !nameWords.has(w.toLowerCase()) && !/^(opd|ipd)$/i.test(w)).join(" ");
+  // only a known procedure (AVF / AVG / CVC creation, removal…) plus a location if the document gives one -
+  // free words such as 'Operation Post Operatibe' are dropped
+  const LOC = [[/brachio.?cephal/i, "brachiocephalic"], [/radio.?cephal/i, "radiocephalic"], [/brachio.?basil/i, "brachiobasilic"],
+    [/femoral/i, "femoral"], [/jugular|\bij\b/i, "jugular"], [/subclavian/i, "subclavian"], [/forearm/i, "forearm"], [/upper.?arm/i, "upper arm"]];
+  const SIDE = t => /\bleft\b|\blt\b/i.test(t) ? "left " : /\bright\b|\brt\b/i.test(t) ? "right " : "";
+  const procOf = e => { const t = clean(e.detail) + " " + (e.name||""); const hit = VAC_PROCS.find(([, rx]) => rx.test(t));
+    if(!hit) return ""; const loc = LOC.find(([rx]) => rx.test(t)); return hit[0] + (loc ? ` – ${SIDE(t)}${loc[1]}` : ""); };
+  const evs = c.events.filter(e => e.group==="Vascular access").map(e => ({...e, proc: procOf(e)})).sort((a, b) => a.date.localeCompare(b.date));
+  const eps = [];
+  for(const e of evs){
+    const days = ep => (new Date(e.date) - new Date(ep.end)) / 864e5;
+    // a referral always opens an episode; approvals / reports join the latest episode of the SAME procedure
+    // within 90 days (a document that names no procedure joins the latest episode within 60 days)
+    let ep = e.action==="Referral" ? null : [...eps].reverse().find(ep => e.proc ? ep.proc===e.proc && days(ep) <= 90 : days(ep) <= 60);
+    if(!ep){ ep = {start:e.date, end:e.date, proc:e.proc, items:[]}; eps.push(ep); }
+    ep.items.push(e); ep.end = e.date;
+    if(!ep.proc) ep.proc = e.proc;
+    if(e.hospital) ep.hospital = e.hospital;
+    if(e.action==="Referral") ep.referred = true;
+    if(e.action==="Approval") ep.approved = true;
+    if(e.action==="Report") ep.done = true;
+  }
+  eps.forEach(ep => { if(!ep.proc) ep.proc = "Vascular access"; ep.proc = ep.proc.charAt(0).toUpperCase() + ep.proc.slice(1); });
+  return eps.filter(ep => ep.items.some(e => e.action!=="Approval") || ep.approved).reverse();  // newest first
+}
+const docLink = (pid) => e => { const a = e.target.closest("[data-doc]"); if(!a) return; e.preventDefault();
+  S.docSel[pid] = {cat:"All", fid:+a.dataset.doc}; S.sub[pid] = "docs"; renderChart(pid); };
+
+/* ---------- data review: fixes ---------- */
+const labKey = l => l.key;  // made by the server (review.lab_key), from the value before any correction
+function modal(title, html, buttons){  // tiny dialog; resolves with the clicked button's value and the form's inputs
+  return new Promise(res => {
+    const d = document.createElement("div");
+    d.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.35);display:grid;place-items:center;z-index:50";
+    d.innerHTML = `<div class="card" style="width:min(560px,92vw)"><h3>${esc(title)}</h3><div class="b">${html}
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">${buttons.map(([v, l, main]) => `<button class="btn" data-v="${v}" style="${main?"border-color:var(--accent);color:var(--accent);font-weight:600":""}">${esc(l)}</button>`).join("")}</div></div></div>`;
+    document.body.appendChild(d);
+    d.onclick = e => { const b = e.target.closest("[data-v]"); if(!b && e.target!==d) return;
+      const vals = {}; d.querySelectorAll("[data-f]").forEach(i => vals[i.dataset.f] = i.value);
+      d.remove(); res({action: b ? b.dataset.v : "cancel", vals}); };
+    const first = d.querySelector("input"); if(first) first.focus();
+  });
+}
+async function saveFix(pid, ops){
+  try{ await api("/api/fix", {method:"POST", body:JSON.stringify({pid, ops})}); }
+  catch(e){ return alert("Could not save the fix: " + e); }
+  return refreshChart(pid);
+}
+async function refreshChart(pid){
+  S.charts[pid] = await api("/api/patient?id=" + pid);
+  renderChart(pid);
+}
+async function fixLab(pid, l){
+  const r = await modal(`${l.test} ${n1(l.v)} on ${fmtD(l.date)}`,
+    `<div class="small muted" style="margin-bottom:8px">From ${esc(l.file)}${l.corrected?" · already corrected":""}. The fix is kept after every rescan and can be undone in Data review.</div>
+     <div class="kvgrid" style="grid-template-columns:110px 1fr;gap:6px"><span>Correct value</span><input data-f="v" value="${esc(n1(l.v))}"><span>Reason</span><input data-f="note" placeholder="e.g. typing error, wrong unit"></div>`,
+    [["cancel","Cancel"],["hide","Hide as wrong"],["set","Save corrected value",1]]);
+  const key = l.key;
+  if(r.action==="hide") saveFix(pid, [{kind:"lab", key, action:"hide", note:r.vals.note}]);
+  if(r.action==="set"){ const v = parseFloat(r.vals.v); if(isNaN(v)) return alert("Type a number.");
+    saveFix(pid, [{kind:"lab", key, action:"set", value:v, note:r.vals.note}]); }
+}
+async function applyOption(pid, iss, opt, note){
+  const ops = [];
+  (opt.hide||[]).forEach(k => ops.push({kind:"lab", key:k, action:"hide", note}));
+  (opt.hide_sessions||[]).forEach(k => ops.push({kind:"session", key:k, action:"hide", note}));
+  (opt.hide_meds||[]).forEach(k => ops.push({kind:"med", key:k, action:"hide", note}));
+  (opt.hide_docs||[]).forEach(k => ops.push({kind:"doc", key:k, action:"hide", note}));
+  if(opt.set_profile) ops.push({kind:"profile", key:opt.set_profile, action:"set", value:opt.value, note});
+  if(opt.correct_lab){ const c = S.charts[pid]; const l = c.labs.find(x => labKey(x)===opt.correct_lab); if(l) return fixLab(pid, l); }
+  if(opt.correct_session){
+    const f = Object.entries(opt.s);
+    const r = await modal("Correct this session", `<div class="kvgrid" style="grid-template-columns:110px 1fr;gap:6px">${f.map(([k, v]) =>
+      `<span>${esc(k.replace("_"," "))}</span><input data-f="${k}" value="${esc(v ?? "")}">`).join("")}<span>Reason</span><input data-f="note"></div>`,
+      [["cancel","Cancel"],["set","Save",1]]);
+    if(r.action!=="set") return;
+    const value = {}; for(const [k] of f){ const x = parseFloat(r.vals[k]); value[k] = isNaN(x) ? null : x; }
+    ops.push({kind:"session", key:opt.correct_session, action:"set", value, note:r.vals.note || note});
+  }
+  if(ops.length) saveFix(pid, ops);
+}
+const AREA_PILL = {"Labs":"hi","Dialysis sessions":"warn","History":"lo","Documents":"","Home medications":"warn","Dialysis medications":"warn"};
+
+/* ---------- KPI flow sheet (Master Log 'Patient Form'): one row per standard parameter, one column per month ---------- */
+const MONTHS = ["Jan","Feb","Mar","Apr","May","June","July","Aug","Sep","Oct","Nov","Dec"];
+const MONTH_FULL = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const ymOf = (y, m) => `${y}-${String(m).padStart(2, "0")}`;
+const prevYm = ym => { let [y, m] = ym.split("-").map(Number); m--; if(!m){ m = 12; y--; } return ymOf(y, m); };
+const NOW_YM = (() => { const d = new Date(); return ymOf(d.getFullYear(), d.getMonth() + 1); })();
+const ymName = ym => `${MONTH_FULL[+ym.slice(5) - 1]} ${ym.slice(0, 4)}`;
+// a month whose labs should be in by now: past months, and the current month after the 15th
+const labsDue = ym => ym < NOW_YM || (ym === NOW_YM && new Date().getDate() > 15);
+// which flow-sheet rows an exclusion group takes out of the KPIs (emr_core.exclusion_groups)
+const EXC_TESTS = {anemia:["hemoglobin","transferrin saturation","ferritin"], mbd:["calcium","calcium (corrected)","phosphorus","pth"]};
+const UNIT = {ie:"IU", iu:"IU", unit:"IU", units:"IU", mcg:"mcg", "µg":"mcg", mg:"mg", g:"g", ml:"ml"};
+const ROUTES = [[/subcut|\bs\.?c\b/i, "SC"], [/\bi\.?v\b|intraven|infusion/i, "IV"], [/\bi\.?m\b|intramus/i, "IM"], [/topical/i, "topical"]];
+const PIECE = /tab|cap|syringe|amp|vial|spray|puff|drop|sachet/i;
+
+/* one medicine line as the Master Log writes it: 'Recormon 4000 IU SC ×1/wk (Wed)', 'Carbocet 600 mg 3/day (1-1-1-0)'.
+   perWeek = amount per week (or per dose when there is no schedule), to see a dose change month to month. */
+function medLine(m){
+  // one extract has the name split over two columns ('#Calcium Carbonate' | 'CARBOCET) 600 mg_Tablet_oral'): join it back
+  if(!/\(/.test(String(m.med || "")) && /^[^()\[]*\)/.test(String(m.sched || ""))) m = {...m, med: m.med + " (" + m.sched, sched: m.comments, comments: null};
+  const raw = String(m.med || ""), s = raw.replace(/^[#*\s]+/, "").replace(/\[[^\]]*(\]|$)/g, "").replace(/_/g, " ");
+  const brand = (s.match(/\(([^)]+)\)/) || [])[1];
+  const st = s.match(/(\d+(?:\.\d+)?)\s*(mg|mcg|µg|iu|ie|units?|g|ml)\b/i);
+  const name = (brand || s.split(/\s+(?=\d)|\s*\(/)[0]).trim().toLowerCase().replace(/(^|[\s-])\w/g, x => x.toUpperCase());
+  const strength = st ? `${st[1]} ${UNIT[st[2].toLowerCase()] || st[2]}` : "";
+  const d = String(m.dose || ""), sched = String(m.sched || "") + " " + ((raw.match(/\[[^\]]*(\]|$)/) || [""])[0]);
+  const amt = d.match(/(\d+(?:\.\d+)?)\s*([a-zµ]+)?/i);
+  let dose = strength, each = st ? +st[1] : 1;
+  if(amt && amt[2] && !PIECE.test(amt[2]) && UNIT[amt[2].toLowerCase()]){ dose = `${amt[1]} ${UNIT[amt[2].toLowerCase()]}`; each = +amt[1]; }
+  else if(amt){ each *= +amt[1]; if(+amt[1] !== 1) dose = `${amt[1]} × ${strength || amt[2] || ""}`.trim(); }
+  const route = (ROUTES.find(([re]) => re.test(d)) || [])[1] || "";
+  const days = [...new Set((sched.match(/\b(sat|sun|mon|tue|wed|thu|fri)/gi) || []).map(x => x[0].toUpperCase() + x.slice(1, 3).toLowerCase()))];
+  const grid = sched.match(/(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)(?:\s*[-–—]\s*(\d+(?:\.\d+)?))?/);
+  let freq = "", perWeek = each;
+  if(days.length){ freq = `×${days.length}/wk` + (days.length <= 3 ? ` (${days.join(" ")})` : ""); perWeek = each * days.length; }
+  else if(grid){ const parts = grid.slice(1).filter(x => x != null), n = parts.reduce((a, x) => a + +x, 0);
+    freq = `${n}/day (${parts.join("-")})`; perWeek = (st ? +st[1] : 1) * n * 7; }
+  else if(m.comments || (m.sched && !/dilut|allergy|slowly/i.test(m.sched))) freq = String(m.comments || m.sched).trim().slice(0, 40);
+  return {name, txt: [name, dose, route, freq].filter(Boolean).join(" "), perWeek, timed: !!(days.length || grid)};
+}
+function medItems(c, row, ym, only){
+  const out = [];
+  for(const [kind, label] of [["hd_meds","HD"],["home_meds","Home"]].filter(([k]) => !only || k===only))
+    for(const m of (c[kind].months||{})[ym] || [])  // the last medication extract of that month
+      if(row.matches.some(x => String(m.med).toLowerCase().includes(x))) out.push({label, ...medLine(m)});
+  // the same medicine listed twice in one extract, once without its schedule: keep the line with the schedule
+  const seen = new Set();
+  return out.filter(x => !(!x.timed && out.some(o => o !== x && o.timed && o.label === x.label && o.name === x.name)))
+    .filter(x => { const k = x.label + x.txt.toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; });
+}
+// the latest month before ym that has this list (HD or Home), up to 3 months back - a month without an extract is not 'stopped'
+const prevListMonth = (c, kind, ym) => { let p = ym; for(let i = 0; i < 3; i++){ p = prevYm(p); if(((c[kind].months||{})[p] || []).length) return p; } return null; };
+const dialysing = (c, ym) => c.sessions.some(s => s.date.startsWith(ym));
+const rowLabs = (c, row, ym) => c.labs.filter(l => l.date.startsWith(ym) && l.v!=null && row.matches.includes(l.test.toLowerCase()))
+  .sort((a, b) => a.date.localeCompare(b.date));
+// exclusions that cover this row in this month (only matter when the value is out of target)
+const rowExcl = (c, row, ym) => (c.exclusions || []).filter(e => (e.months || []).includes(ym)
+  && (e.groups || []).some(g => (EXC_TESTS[g] || []).some(t => row.matches.includes(t))));
+function rowTarget(row){
+  const t = Object.keys(TARGETS).find(k => row.matches.includes(k.toLowerCase()));
+  if(!t) return null;
+  const [lo, hi] = TARGETS[t];
+  return {test:t, txt: lo!=null && hi!=null ? `${n1(lo)}–${n1(hi)}` : lo!=null ? `≥ ${n1(lo)}` : `≤ ${n1(hi)}`};
+}
+
+function kpiCell(c, row, y, m){
+  const ym = ymOf(y, m);
+  if(row.type==="lab"){
+    const ls = rowLabs(c, row, ym);
+    if(!ls.length){
+      const monthly = ["hemoglobin","phosphorus","potassium"].some(t => row.matches.includes(t)), quarterly = row.matches.includes("pth");
+      if(labsDue(ym) && dialysing(c, ym)){
+        if(monthly) return {cls:"kmiss", html:"not done", title:"No result this month (Hb, PO4 and K are monthly)"};
+        if(quarterly && [ym, prevYm(ym), prevYm(prevYm(ym))].every(x => dialysing(c, x) && !rowLabs(c, row, x).length))
+          return {cls:"kmiss", html:"not done", title:"No PTH in the last 3 months (PTH is every 3 months)"};
+      }
+      return {html:""};
+    }
+    const last = ls[ls.length - 1];  // post repeat = the month's latest value
+    const bad = !!flag(last.test, last.v), anyBad = ls.some(l => flag(l.test, l.v)), hasT = ls.some(l => TARGETS[l.test]);
+    const exc = bad ? rowExcl(c, row, ym) : [];
+    const cls = !hasT ? "" : exc.length ? "kexc" : anyBad ? (bad ? "kbad" : "kok") : "kok";
+    const tip = l => `${l.month_only ? ymName(ym) + " (month value)" : fmtD(l.date)} · ${l.source || ""} · ${l.file || ""}${l.calculated ? " · calculated" : ""}`;
+    return {cls, score: hasT ? (exc.length ? "exc" : bad ? "out" : "in") : null,
+      title: exc.length ? "Out of target, excluded: " + exc.map(e => e.code).join(", ") : "",
+      html: ls.map(l => `<span title="${esc(tip(l))}" style="${flag(l.test, l.v) && l!==last ? "text-decoration:underline dotted" : ""}">${esc(n1(l.v))}</span>`).join(" | ")
+        + (exc.length ? ` <span class="small">exc</span>` : "")};
+  }
+  if(row.type==="med"){
+    // what was on order at the END of the month (the month's last extract) - like the Master Log
+    // each list is compared with its own previous extract: HD with HD, Home with Home
+    const cur = medItems(c, row, ym), prev = [];
+    let stopped = false, anyPrev = false;
+    for(const k of ["hd_meds","home_meds"]){
+      const pk = prevListMonth(c, k, ym), ck = ((c[k].months||{})[ym] || []).length > 0;
+      if(!pk) continue;
+      anyPrev = true;
+      const was = medItems(c, row, pk, k);
+      prev.push(...was);
+      // stopped = on this list's last extract, and this month's extract OF THE SAME LIST no longer has it
+      if(was.length && ck && !medItems(c, row, ym, k).length) stopped = true;
+    }
+    if(!cur.length) return {html: stopped ? `<span class="chg stop" title="on the last list, not on this month's">stopped</span>` : ""};
+    const two = new Set(cur.map(x => x.label)).size > 1;
+    let mark = "";
+    if(anyPrev && !prev.length) mark = `<span class="chg new" title="not on any list in the months before">new</span>`;
+    else if(prev.length){
+      // weekly amount, only when each month has ONE line with a schedule: a medicine listed twice in an extract
+      // (or HD + Home) would otherwise look like a dose change
+      const timed = prev.length === 1 && cur.length === 1 && prev[0].timed && cur[0].timed;
+      const sum = xs => xs.reduce((a, x) => a + (x.perWeek || 0), 0), a = timed ? sum(prev) : null, b = timed ? sum(cur) : null;
+      if(a && b && Math.abs(a - b) > 1e-6) mark = b > a ? `<span class="chg up" title="Dose up from last month">↑</span>` : `<span class="chg down" title="Dose down from last month">↓</span>`;
+    }
+    return {html: cur.map(x => esc((two ? x.label + ": " : "") + x.txt)).join("<br>") + mark};
+  }
+  if(row.type==="session"){
+    const vals = [...new Set(c.sessions.filter(s => s.date.startsWith(ym)).map(s => s[row.matches[0]]).filter(Boolean))];
+    return {html: vals.map(esc).join(" | ")};
+  }
+  return {html:""};
+}
+
+/* the order Previous / Next walks: the census list with its current filters and sort */
+function censusOrder(){ const l = filtered(); l.sort(SORTERS[F.sort] || SORTERS.name); return l.map(p => p.pid); }
+function goPatient(from, to, y){
+  S.sub[to] = "kpi"; S.sub[to + "y"] = y;
+  if(S.tabs.includes(to)) S.tabs = S.tabs.filter(x => x !== from);
+  else S.tabs = S.tabs.map(x => x === from ? to : x);
+  delete S.charts[from];
+  openChart(to);
+}
+
+const VIEWS = {
+  kpi(c, pid){
+    const years = [...new Set([...c.labs.map(l => l.date), ...c.sessions.map(s => s.date)].filter(Boolean).map(d => d.slice(0, 4)))].sort().reverse();
+    if(!years.length) return `<div class="empty">No labs or sessions yet.</div>`;
+    const y = years.includes(S.sub[pid+"y"]) ? S.sub[pid+"y"] : years[0];
+    const M = k => c.master ? c.master.row[k] : null;
+    const dx = M("Primary Diangosis") || (c.profile["Cause of ESRD"]||{}).v || "";
+    const ex = c.exclusions.filter(e => e.active).map(e => e.code).join(", ");
+    const rows = (c.dictionary||[]);
+    const rev = c.reviewed || {}, rym = y === NOW_YM.slice(0, 4) ? NOW_YM : ymOf(y, 12), r0 = rev[rym];
+    const order = censusOrder(), at = order.indexOf(pid);
+    const body = rows.map(r => {
+      const cells = MONTHS.map((_, i) => kpiCell(c, r, y, i + 1)), tg = r.type==="lab" ? rowTarget(r) : null;
+      const sc = cells.filter(k => k.score), nin = sc.filter(k => k.score==="in").length, nexc = sc.filter(k => k.score==="exc").length;
+      const score = sc.length ? `<td class="kscore" title="Months in target (post-repeat value) / months with a result${nexc ? `, ${nexc} excluded month(s) not counted` : ""}">${nin}/${sc.length - nexc}${nexc ? ` <span class="small muted">+${nexc} exc</span>` : ""}</td>` : `<td class="kscore"></td>`;
+      return `<tr><td><b>${esc(r.name)}</b></td><td class="ktgt">${tg ? esc(tg.txt) : ""}</td>${cells.map(k => `<td class="${k.cls||""}" title="${esc(k.title||"")}">${k.html}</td>`).join("")}${score}</tr>`;
+    }).join("");
+    return `<div class="kpisheet">
+      <div class="bar" style="margin-bottom:8px"><h2 style="font-size:17px;color:var(--accent)">Monthly Patient Flow Sheet</h2>
+        <select id="kyear">${years.map(x => `<option ${x===y?"selected":""}>${x}</option>`).join("")}</select>
+        <button class="btn" id="kprint">Print</button>
+        <span class="knav" style="display:flex;gap:6px;align-items:center">
+          <button class="btn" id="kprev" ${order.length ? "" : "disabled"}>◀ Previous</button>
+          <span class="small muted" title="Census order, with the census filters (status, shift, physician, search) and sort">${at >= 0 ? `${at + 1} / ${order.length}` : `not in the census list (${order.length})`}${F.shift ? " · " + esc(F.shift) : ""}${F.doc ? " · " + esc(F.doc) : ""}</span>
+          <button class="btn" id="knext" ${order.length ? "" : "disabled"}>Next ▶</button></span>
+        <label class="revbox ${r0 ? "done" : ""}"><input type="checkbox" id="krev" ${r0 ? "checked" : ""}>
+          ${r0 ? `Reviewed for ${ymName(rym)} · ${esc(r0.user)} · ${esc(r0.ts)}` : `Mark ${ymName(rym)} as reviewed`}</label></div>
+      <div class="card" style="margin-bottom:10px"><div class="b kvgrid" style="grid-template-columns:110px 1fr">
+        <span>Name:</span><b>${esc(c.name)}</b><span>ID:</span><b>${pid}</b><span>Diagnosis:</span><span>${esc(dx)}</span>
+        <span>Exclusions:</span><span>${esc(ex || "–")}</span><span>Year:</span><b>${y}</b></div></div>
+      <div class="card scroll"><table class="g kpitable"><thead><tr><th>Parameter</th><th>Target</th>${MONTHS.map((m, i) => { const ym = ymOf(y, i + 1);
+          return `<th class="${ym===NOW_YM?"kcur":""}" title="${rev[ym] ? `Reviewed by ${esc(rev[ym].user)} on ${esc(rev[ym].ts)}` : ""}">${m} ${y}${rev[ym] ? " ✓" : ""}</th>`; }).join("")}<th title="Months in target / months with a result">In target</th></tr></thead><tbody>
+        ${body}
+      </tbody></table></div>
+      <div class="small muted" style="margin-top:6px">Green = in the MOH range · red = out of range · <span style="background:var(--warn-bg);color:var(--warn);padding:0 4px">not done</span> = expected lab missing (Hb, PO4, K monthly; PTH every 3 months) · striped = out of range but excluded that month · ↑ ↓ = dose changed from last month, <b>new</b> / <i>stopped</i> = started / no longer on the list · several values = first lab | repeat; the last one counts. Labs: N7 Result tab, else the month's score card; from 19 Nov 2026 Al Borg. Rows come from Documents\Clinic EMR\Parameter dictionary.xlsx.</div></div>`;
+  },
+  review(c, pid){
+    const iss = c.issues || [], ovs = (c.overrides || []).slice().reverse();
+    const areas = [...new Set(iss.map(i => i.area))];
+    const fixDesc = o => { const v = o.value ? JSON.parse(o.value) : null;
+      return o.action==="hide" ? "Hidden" : o.action==="dismiss" ? "Marked not a problem" : `Set to ${typeof v==="object" ? Object.entries(v).filter(([k,x]) => x!=null).map(([k,x]) => k+" "+x).join(", ") : v}`; };
+    return `<div class="small muted" style="margin-bottom:10px">Duplicates, conflicts and impossible values found in this patient's data. A fix is kept by date / test / value, so it still applies after every rescan, and it is used everywhere (chart, results, Quality). Nothing on the shared folder is changed.</div>
+      ${iss.length ? areas.map(a => `<h3 style="margin:14px 0 6px;font-size:13px">${esc(a)} <span class="muted">${iss.filter(i => i.area===a).length}</span></h3>` + iss.filter(i => i.area===a).map(i => `
+        <div class="card" style="margin-bottom:8px;border-left:4px solid var(--${AREA_PILL[i.area]||"line"})" data-iss="${esc(i.id)}"><div class="b">
+          <div><b>${esc(i.title)}</b></div><div class="small muted" style="margin:2px 0 8px">${esc(i.detail)}</div>
+          <div style="display:flex;flex-direction:column;gap:4px">${i.options.map((o, k) => `<button class="btn" style="text-align:left" data-opt="${k}">${o.keep||o.keep_session?"✓ Keep ":""}${esc(o.label)}</button>`).join("")}</div>
+          <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><input data-note placeholder="Reason (optional)" style="flex:1"><button class="btn" data-dismiss="1">Not a problem</button></div>
+        </div></div>`).join("")).join("")
+        : `<div class="card"><div class="b"><span class="pill ok">Nothing to review</span> No duplicates, conflicts or impossible values found for this patient.</div></div>`}
+      <div class="card" style="margin-top:14px"><h3>Corrections made <span class="muted">${ovs.length}</span></h3>${table(ovs, [["ts","When"],["user","By"],["kind","Area"],
+        ["key","Entry",r=>`<span class="small">${esc(r.key.replace(/\|/g," · "))}</span>`,"wrap"],["action","Fix",r=>esc(fixDesc(r))],["note","Reason"],
+        ["id","",r=>`<button class="btn" data-undo="${r.id}">Undo</button>`]], {empty:"No corrections yet."})}</div>`;
+  },
+  hist(c, pid){
+    // one place for the medical history, gathered from the Swidi DB, N7 extracts and the renamed patient files
+    const P = k => (c.profile[k]||{}).v;
+    const M = k => { const v = c.master ? c.master.row[k] : null; return v==null || v==="" || v==="0" || v==="#N/A" ? null : v; };
+    const row = (k, v) => v==null || v==="" ? "" : `<span>${esc(k)}</span><span>${esc(v)}</span>`;
+    const dx = [["Primary diagnosis", M("Primary Diangosis")], ["Diagnosis 2", M("Diangosis_2")], ["Diagnosis 3", M("Diangosis_3")], ["Diagnosis 4", M("Diangosis_4")],
+      ["Diabetes", M("DM")], ["Hypertension", M("HTN")], ["Cause of ESRD", P("Cause of ESRD")], ["Other cause", P("Other cause")], ["Diagnosis category", M("Rh")]];
+    const comorb = Object.entries(c.comorb).filter(([k, v]) => /^(y|yes|true|1)/i.test(String(v.v).trim())).map(([k]) => k);
+    const vac = c.events.filter(e => e.group==="Vascular access");
+    const hospEv = c.events.filter(e => e.group==="Hospitalizations");
+    const keyDocs = c.docs.filter(d => /Admission|Medical Reports|Referrals|Hospitalization/.test(d.cat)).slice(0, 12);
+    return `<div class="grid">
+      <div class="card"><h3>Problems & diagnoses</h3><div class="b kvgrid">${dx.map(([k, v]) => row(k, v)).join("") || "<span class=muted>None recorded</span>"}</div>
+        ${comorb.length ? `<div class="b"><div class="small muted">Comorbidities (zero-time log)</div>${comorb.map(x => `<span class="pill" style="margin:2px">${esc(x)}</span>`).join("")}</div>` : ""}</div>
+      <div class="card"><h3>Allergies & risks</h3><div class="b kvgrid">${row("Allergy", M("Allergy") || "None recorded")}${row("High-risk consent", M("Hi risk consent"))}
+        ${row("Smoker", P("Smoker"))}${row("Biopsy", P("Biopsy"))}${row("HBV", M("HBV"))}${row("HCV Ab", M("HCV Ab"))}${row("HCV treated", M("HCV Treated"))}${row("Notes", M("notes"))}</div></div>
+      <div class="card"><h3>Kidney & dialysis history</h3><div class="b kvgrid">${row("Stage 5 CKD", fmtD(M("Stage_V")))}${row("Started HD", fmtD(P("Started HD")))}
+        ${row("HD before DaVita", M("HD before Davita"))}${row("Joined this unit", fmtD(M("Join") || P("Present since")))}${row("Referred from", M("original_Hospital"))}
+        ${row("Past transplant", M("Past Transplant"))}${row("Past PD", M("Past PD"))}${row("Transplant status", P("Transplant status") || M("Current Status"))}
+        ${row("Transplant notes", M("Reasons"))}${row("Status", M("Status"))}${row("End / cause", [fmtD(M("End Date")), M("cause")].filter(Boolean).join(" · "))}</div></div>
+      <div class="card"><h3>Vascular access history</h3><div class="b kvgrid">${row("Current access", M("current_Access") || M("ACCESS DMT"))}${row("Side", M("Access Side"))}
+        ${row("Since", fmtD(M("access_date")))}${row("Other access", M("Other access"))}</div>${vac.length ? eventsTable(vac) : ""}</div>
+      <div class="card"><h3>Hospitalisations</h3>${table(c.hosp.map(r => ({date:r.date, ...r.all})), [["date","Admitted",r=>fmtD(r.date)],["Cause (ICD 10)","Cause"],["Discharge Date","Discharged",r=>fmtD(r["Discharge Date"])],["Outcome","Outcome"]], {empty:"None in the N7 hospitalisation report."})}
+        ${hospEv.length ? eventsTable(hospEv) : ""}</div>
+      <div class="card"><h3>Key documents <span class="muted">assessments, medical reports, referrals</span></h3><div class="b">${keyDocs.map(d => `<div class="small" style="padding:2px 0"><a href="#" data-doc="${d.fid}">${esc(d.name)}</a> <span class="muted">${fmtD(d.date)} · ${esc(d.cat)}</span></div>`).join("") || "<span class=muted>None</span>"}</div></div>
+    </div>`;
+  },
+  enc(c, pid){
+    const groups = [...new Set(c.events.map(e => e.group))].sort();
+    const g = S.sub[pid+"enc"] || "All";
+    const evs = c.events.filter(e => g==="All" || e.group===g);
+    const years = {}; for(const e of evs) (years[e.date.slice(0,4)] = years[e.date.slice(0,4)] || []).push(e);
+    return `<div class="bar" style="margin-bottom:10px">${["All", ...groups].map(x => `<button class="btn" data-eg="${esc(x)}" style="${g===x?"border-color:var(--accent);color:var(--accent);font-weight:600":""}">${esc(x)} ${x==="All"?c.events.length:c.events.filter(e => e.group===x).length}</button>`).join("")}</div>
+      ${c.events.length ? Object.keys(years).sort().reverse().map(y => `<div class="card" style="margin-bottom:10px"><h3>${y} <span class="muted">${years[y].length} events</span></h3>${eventsTable(years[y])}</div>`).join("")
+        : `<div class="empty">No renamed documents (ID_Name_Type_Hospital_Date) for this patient yet. Run "Fix EMR Names" in Clinic Hub on the patient's folder and they appear here on the next scan.</div>`}`;
+  },
+  sum(c){
+    const s = c.sessions, last = s[0];
+    const recent = s.slice(0, 36);
+    const wt = lineChart([{data:recent.filter(x=>x.pre_wt).map(x=>[x.date,x.pre_wt]),color:"var(--chart1)"},
+      {data:recent.filter(x=>x.post_wt).map(x=>[x.date,x.post_wt]),color:"var(--chart2)"},
+      {data:recent.filter(x=>x.dry_wt).map(x=>[x.date,x.dry_wt]),color:"var(--chart3)",dash:1}]);
+    const bp = lineChart([{data:recent.filter(x=>x.pre_sys).map(x=>[x.date,x.pre_sys]),color:"var(--chart1)"},
+      {data:recent.filter(x=>x.post_sys).map(x=>[x.date,x.post_sys]),color:"var(--chart2)"}], {band:[100,140]});
+    const L = latestLabs(c);
+    const labRows = KEY_LABS.filter(t => L[t]).map(t => { const [a,b] = L[t]; const f = flag(t, a.v);
+      const tr = b && a.v!=null && b.v!=null ? (a.v>b.v?"▲":a.v<b.v?"▼":"＝") : "";
+      return `<tr><td>${esc(t)}</td><td class="num ${f}">${n1(a.v)}${f?` ${f}`:""}</td><td class="small muted">${fmtD(a.date)}</td><td class="small muted">${b?`${n1(b.v)} ${tr}`:""}</td></tr>`; }).join("");
+    const hd = c.hd_meds.items, home = c.home_meds.items;
+    const sero = {}; for(const x of c.serology) if(!sero[x.test]) sero[x.test] = x;
+    return `<div class="grid">
+      <div class="card"><h3>Last dialysis session <span class="muted">${last?fmtD(last.date):""}</span></h3><div class="b">${last ? `<div class="mini">
+        <div><span>Pre weight</span><b class="big">${n1(last.pre_wt)||"–"}</b> kg</div><div><span>Post weight</span><b class="big">${n1(last.post_wt)||"–"}</b> kg</div><div><span>Dry weight</span><b class="big">${n1(last.dry_wt)||"–"}</b> kg</div>
+        <div><span>Pre BP</span><b>${n1(last.pre_sys)||"–"}/${n1(last.pre_dia)||"–"}</b></div><div><span>Post BP</span><b>${n1(last.post_sys)||"–"}/${n1(last.post_dia)||"–"}</b></div><div><span>MAP post</span><b>${n1(last.map)||"–"}</b></div>
+        <div><span>UF</span><b>${n1(last.uf)||"–"}</b> ml</div><div><span>Time</span><b>${n1(last.time)||"–"}</b> min</div><div><span>Gain vs dry</span><b class="${last.gain>4?"H":""}">${n1(last.gain)||"–"}%</b></div>
+        ${last.sub_vol?`<div><span>Sub. volume</span><b>${n1(last.sub_vol)}</b> L</div>`:""}${last.ektv?`<div><span>eKt/V</span><b>${n1(last.ektv)}</b></div>`:""}${last.mod?`<div><span>Modality</span><b>${esc(last.mod)}</b></div>`:""}
+        </div>` : `<div class="empty">No sessions found yet.</div>`}</div></div>
+      <div class="card"><h3>Key labs <span class="muted">latest · previous</span></h3><div class="b" style="padding:0">${labRows ? `<table class="g"><tbody>${labRows}</tbody></table>` : `<div class="empty">No labs found yet.</div>`}</div></div>
+      <div class="card"><h3>Weight trend <span class="muted">last ${recent.length} sessions</span></h3>${wt}${legend([["var(--chart1)","Pre"],["var(--chart2)","Post"],["var(--chart3)","Dry",1]])}</div>
+      <div class="card"><h3>Systolic BP <span class="muted">shaded 100–140</span></h3>${bp}${legend([["var(--chart1)","Pre"],["var(--chart2)","Post"]])}</div>
+      <div class="card"><h3>Hemoglobin <span class="muted">target 10–12</span></h3>${lineChart([{data:labSeries(c,"Hemoglobin"),color:"var(--chart1)"}],{band:[10,12]})}</div>
+      <div class="card"><h3>Dialysis medications <span class="muted">${c.hd_meds.asof?"as of "+fmtD(c.hd_meds.asof):""}</span></h3><div class="b">${hd.length ? hd.map(m => `<div>• ${esc(m.med)} <span class="muted small">${esc(m.dose||"")} ${esc(m.sched||"")}</span></div>`).join("") : `<span class="muted">None in the extracts.</span>`}</div></div>
+      <div class="card"><h3>Home medications <span class="muted">${c.home_meds.asof?"as of "+fmtD(c.home_meds.asof):""}</span></h3><div class="b">${home.length ? home.map(m => `<div>• ${esc(m.med)} <span class="muted small">${esc(m.comments||m.sched||"")}</span></div>`).join("") : `<span class="muted">None in the extracts.</span>`}</div></div>
+      <div class="card"><h3>Serology</h3><div class="b">${Object.keys(sero).length ? Object.values(sero).map(x => `<div class="kv" style="display:flex;justify-content:space-between"><span>${esc(x.test)}</span><span><span class="pill ${/non|neg|not det/i.test(x.result)?"ok":/react|pos|detected/i.test(x.result)?"hi":""}">${esc(x.result)}</span> <span class="small muted">${fmtD(x.date)}</span></span></div>`).join("") : `<span class="muted">No serology in the extracts.</span>`}</div></div>
+      <div class="card"><h3>Recent documents <span class="muted">${c.docs.length} total</span></h3><div class="b">${c.docs.slice(0,8).map(d => `<div class="small">${fmtD(d.date)} · <span class="pill">${esc(d.cat)}</span> ${esc(d.name)}</div>`).join("") || `<span class="muted">No documents with this ID.</span>`}</div></div>
+    </div>`;
+  },
+  flow(c){
+    const s = c.sessions, recent = s.slice(0, 60);
+    const cols = [["date","Date",r=>fmtD(r.date)],["mod","Mod"],["time","Min","","num"],["pre_wt","Pre wt","","num"],["post_wt","Post wt","","num"],["dry_wt","Dry","","num"],
+      ["gain","Gain %",r=>`<span class="${r.gain>4?"H":""}">${n1(r.gain)}</span>`,"num"],["uf","UF ml","","num"],["intake","Intake","","num"],
+      ["pre","Pre BP",r=>r.pre_sys?`${n1(r.pre_sys)}/${n1(r.pre_dia)}`:"","num"],["post","Post BP",r=>r.post_sys?`${n1(r.post_sys)}/${n1(r.post_dia)}`:"","num"],
+      ["map","MAP","","num"],["sub_vol","Sub vol","","num"],["ektv","eKt/V","","num"],["urr","URR","","num"],["conc","Dialysate"],
+      ["complications","Complications"],["start","Start",r=>esc((r.start||"").slice(11))],["end","End",r=>esc((r.end||"").slice(11))],["file","Source",srcCell]];
+    return `<div class="grid" style="margin-bottom:12px">
+      <div class="card"><h3>Weight</h3>${lineChart([{data:recent.filter(x=>x.pre_wt).map(x=>[x.date,x.pre_wt]),color:"var(--chart1)"},{data:recent.filter(x=>x.post_wt).map(x=>[x.date,x.post_wt]),color:"var(--chart2)"},{data:recent.filter(x=>x.dry_wt).map(x=>[x.date,x.dry_wt]),color:"var(--chart3)",dash:1}])}${legend([["var(--chart1)","Pre"],["var(--chart2)","Post"],["var(--chart3)","Dry",1]])}</div>
+      <div class="card"><h3>Blood pressure (systolic)</h3>${lineChart([{data:recent.filter(x=>x.pre_sys).map(x=>[x.date,x.pre_sys]),color:"var(--chart1)"},{data:recent.filter(x=>x.post_sys).map(x=>[x.date,x.post_sys]),color:"var(--chart2)"}],{band:[100,140]})}${legend([["var(--chart1)","Pre"],["var(--chart2)","Post"]])}</div>
+      <div class="card"><h3>Ultrafiltration (ml)</h3>${lineChart([{data:recent.filter(x=>x.uf).map(x=>[x.date,x.uf]),color:"var(--chart1)"}])}</div></div>
+      <div class="card scroll">${table(s, cols, {click:1, empty:"No dialysis sessions found yet."})}</div>
+      <div id="rowdetail"></div>`;
+  },
+  labs(c, pid){
+    // a result kept only as text ('6.61 x10â?¹/L' from a wrongly-encoded export) is shown as its number
+    for(const l of c.labs) if(l.v == null && l.t){ const m = String(l.t).match(/^\s*(-?\d+(?:\.\d+)?)/); if(m) l.v = +m[1]; }
+    // two panels: the MOH KPI labs in a fixed order, then every other lab result (CBC first, then chemistry).
+    // Sources: N7 lab extracts, then the score card as a fallback, and repeats shown on their own date.
+    const labs = c.labs.filter(l => l.v != null || l.t);
+    if(!labs.length) return `<div class="empty">No lab results found yet.</div>`;
+    // a score card value is one value for the whole month: its column is the month ('Oct 2026 · score card'), not the 1st
+    const colOf = l => l.month_only ? l.date.slice(0, 7) + "-00" : l.date;
+    const colName = d => d.endsWith("-00") ? `${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}<div class="small muted">score card</div>` : fmtD(d);
+    const cell = {}; for(const l of labs) (cell[l.test+"|"+colOf(l)] = cell[l.test+"|"+colOf(l)] || []).push(l);
+    const kpiTests = KPI_PANEL.filter(t => labs.some(l => l.test===t));
+    const CBC = /leuko|wbc|white|platelet|plt|rbc|red cell|hematocrit|haematocrit|hct|mcv|mch|rdw|neutro|lymph|mono|eosino|baso|retic/i;
+    const others = [...new Set(labs.map(l => l.test))].filter(t => !KPI_PANEL.includes(t))
+      .sort((a, b) => (CBC.test(a) ? 0 : 1) - (CBC.test(b) ? 0 : 1) || a.localeCompare(b));
+    const sel = S.sub[pid+"lab"] && labs.some(l => l.test===S.sub[pid+"lab"]) ? S.sub[pid+"lab"] : kpiTests[0] || others[0];
+    const t = TARGETS[sel];
+    const showVal = l => { const f = flag(l.test, l.v);
+      const mark = l.src==="repeat" || l.repeat_also ? "↻" : "";
+      const why = l.rank===1 ? "score card (one value for the month) – used because no N7 Result has this test that month"
+        : l.rank===2 ? "Al Borg" : "N7 Result";
+      return `<span class="${f}" data-lk="${esc(l.key)}" style="cursor:pointer;${l.corrected?"text-decoration:underline dotted":""}" title="${l.corrected?`CORRECTED from ${esc(n1(l.orig))}${typeof l.corrected==="string"?" – "+esc(l.corrected):""} · `:""}Click to hide or correct · ${esc(l.t||"")} · ${why}${l.clash?" · DIFFERS from the N7 value that day – check":""} · ${esc(l.file)}${l.copies?` · same result also in ${l.copies} other file(s), shown once`:""}">${esc(n1(l.v ?? l.t))}${mark}${l.clash?" ⚠":""}${l.corrected?" ✎":""}</span>`; };
+    const grid = (title, tests) => {
+      const dates = [...new Set(labs.filter(l => tests.includes(l.test)).map(colOf))].sort().reverse();
+      if(!tests.length) return "";
+      return `<div class="card scroll" style="margin-bottom:12px"><h3>${title} <span class="muted">${tests.length} tests</span></h3><table class="g labgrid"><thead><tr><th>Test</th>${dates.map(d => `<th>${colName(d)}</th>`).join("")}</tr></thead><tbody>
+        ${tests.map(t => `<tr class="click" data-lab="${esc(t)}"><td><b>${esc(t)}</b>${TARGETS[t] ? `<div class="small muted">${TARGETS[t][0]??"–"} – ${TARGETS[t][1]??"–"}</div>` : ""}</td>${dates.map(d => { const ls = cell[t+"|"+d];
+          return `<td>${ls ? ls.map(showVal).join("<br>") : ""}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>`; };
+    const nrep = labs.filter(l => l.src==="repeat" || l.repeat_also).length, nclash = labs.filter(l => l.clash).length;
+    return `<div class="card" style="margin-bottom:12px"><h3>${esc(sel)} <span class="muted">${t?`MOH target ${t[0]??"–"} – ${t[1]??"–"}`:"click a test name to chart it"}</span></h3>${lineChart([{data:labSeries(c, sel),color:"var(--chart1)"}],{band:t})}</div>
+      <div class="small muted" style="margin-bottom:6px">Per test and month: the N7 Result tab (first lab and repeats, each on its own date), else that month's score card (a month column), from 19 Nov 2026 Al Borg · click a value to hide or correct it</div>
+      ${grid("KPI labs", kpiTests)}${grid("All labs", [...kpiTests, ...others])}`;
+  },
+  meds(c, pid){
+    const mx = S.mx[pid] || {};
+    const gen = {}; for(const d of (mx.drugs||[])) gen[d.raw] = d.generic;
+    const SEV = {high:["hi","High"], moderate:["warn","Moderate"], low:["","Minor"]};
+    const alertBox = a => `<div class="card" style="margin-bottom:8px;border-left:4px solid var(--${a.severity==="high"?"hi":a.severity==="moderate"?"warn":"line"})"><div class="b">
+      <div><span class="pill ${SEV[a.severity][0]}">${SEV[a.severity][1]}</span> <b>${esc(a.a)}</b> ↔ <b>${esc(a.b)}</b> <span class="muted small">· ${esc(a.section)} · ${esc(a.source)}</span></div>
+      <div class="small" style="margin-top:4px">${esc(a.text)}</div></div></div>`;
+    const hiAlerts = (mx.alerts||[]).filter(a => a.severity!=="low"), loAlerts = (mx.alerts||[]).filter(a => a.severity==="low");
+    const safety = mx.loading ? `<div class="card" style="margin-bottom:12px"><div class="b muted">Checking interactions online (drug names only)…</div></div>`
+      : mx.error ? `<div class="card" style="margin-bottom:12px"><div class="b muted">Medication check failed – it will retry when the chart is reopened.</div></div>`
+      : `<div class="card" style="margin-bottom:12px"><h3>Drug–drug interactions <span class="muted">${mx.online?"checked live: NLM RxNav + US FDA labels":"OFFLINE – showing the last saved results"} · ${(mx.drugs||[]).length} drugs</span></h3><div class="b">
+          ${hiAlerts.length ? hiAlerts.map(alertBox).join("") : `<div class="small"><span class="pill ok">No significant interaction found</span> in the FDA labels for this combination.</div>`}
+          ${loAlerts.length ? `<details style="margin-top:6px"><summary>${loAlerts.length} minor label mention${loAlerts.length>1?"s":""}</summary>${loAlerts.map(alertBox).join("")}</details>` : ""}
+          <div class="small muted" style="margin-top:6px">Decision support only – based on FDA label text; verify clinically. Dialysis heparin, catheter locks and vaccines are not checked pair by pair.</div></div></div>
+        <div class="card" style="margin-bottom:12px"><h3>Medication review reminders <span class="muted">${(mx.reviews||[]).length}</span></h3><div class="b">
+          ${(mx.reviews||[]).length ? mx.reviews.map(r => `<div style="padding:5px 0;border-bottom:1px dashed var(--line)"><span class="pill ${SEV[r.severity][0]}">${SEV[r.severity][1]}</span> <b>${esc(r.title)}</b><div class="small muted">${esc(r.detail)}</div></div>`).join("") : `<span class="muted">Nothing to review.</span>`}</div></div>`;
+    const rx = rxBuilder(c, pid, mx);
+    const medCell = r => `<b>${esc(r.med)}</b>${gen[r.med] ? `<div class="small muted">${esc(gen[r.med])}</div>` : ""}`;
+    const open = S.medOpen = S.medOpen || {};
+    // one medicine's history: every dose / schedule it has had, newest first, in its own box
+    const histBox = h => `<div class="histbox"><div class="small muted" style="margin-bottom:4px"><b style="color:var(--text)">${esc(h.med)}</b> · first listed ${fmtD(h.first)}${h.active ? "" : ` · last listed ${fmtD(h.last)}`} · ${h.changes} version${h.changes===1?"":"s"}</div>
+      ${h.versions.map(v => `<div class="v ${v.current ? "cur" : "old"}"><span>${fmtD(v.first)}${v.first!==v.last || v.current ? " → " + (v.current ? "now" : fmtD(v.last)) : ""}</span><span>${esc(v.detail || v.med)}</span></div>`).join("")}</div>`;
+    // the current list, each medicine with its history beside it: 'Since' + a History button that opens its box under it
+    const block = (title, m, cols, kind) => {
+      const HI = {}; for(const h of (m.history || [])) HI[h.med] = h;
+      const stopped = (m.history || []).filter(h => !h.active);
+      const rows = m.items.map((r, i) => { const h = HI[r.group], id = pid + kind + i;
+        return `<tr>${cols.map(([k, , f, cls]) => `<td class="${cls||""}">${f ? f(r) : esc(r[k] ?? "")}</td>`).join("")}
+          <td style="white-space:nowrap">${h ? fmtD(h.first) : ""}</td>
+          <td>${h ? `<button class="btn" data-mh="${id}" style="white-space:nowrap">${open[id] ? "▾" : "▸"} History · ${h.changes}</button>` : ""}</td></tr>
+          ${h && open[id] ? `<tr class="mhrow"><td colspan="${cols.length + 2}">${histBox(h)}</td></tr>` : ""}`; }).join("");
+      return `<div class="card" style="margin-bottom:12px"><h3>${title} <span class="muted">${m.asof ? `as of ${fmtD(m.asof)} · from ${esc(m.file)}${m.snapshots>1?` · ${m.snapshots} extracts`:""}` : ""}</span></h3>
+        ${m.added && (m.added.length || m.stopped.length) ? `<div class="b"><div class="changes">${m.added.map(x => `<span class="pill ok" title="new since ${fmtD(m.prev_asof)}">+ ${esc(x)}</span>`).join("")}${m.stopped.map(x => `<span class="pill hi" title="not in the newest extract">− ${esc(x)}</span>`).join("")}</div></div>` : ""}
+        ${m.items.length ? `<table class="g medtbl"><thead><tr>${cols.map(([, h]) => `<th>${h}</th>`).join("")}<th>Since</th><th>History</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">None in the extracts yet.</div>`}
+        ${stopped.length ? `<details style="border-top:1px solid var(--line)"><summary class="b" style="cursor:pointer"><b>Stopped ${kind==="hd" ? "dialysis" : "home"} medicines</b> <span class="muted">${stopped.length} · each with its history</span></summary>
+          <div class="stopgrid">${stopped.map(histBox).join("")}</div></details>` : ""}</div>`; };
+    return safety + rx + block("Dialysis (in-centre) medications", c.hd_meds, [["med","Medication",medCell,"wrap"],["dose","Dose & route"],["sched","Schedule","","wrap"]], "hd")
+      + block("Home medications", c.home_meds, [["med","Medication",medCell,"wrap"],["sched","Morning-Noon-Evening-Night"],["comments","Comments","","wrap"],["entry_date","Entry / updated",r=>fmtD(r.entry_date)]], "home");
+  },
+  access(c){
+    // clinical columns only, in a fixed order (tracker sheets bring their own odd columns - not shown)
+    const ACC_COLS = [["Access", /^access ?type$|^access$/i], ["Grade / class", /^access grade$|^class$/i], ["Score", /^score$/i],
+      ["Venous pressure", /^machine average vp$/i], ["Arterial pressure", /^machine average (vp2|arterial)$/i], ["Blood flow", /^effective bfr$/i],
+      ["Hemostasis", /hemostasis/i], ["Complications", /^complications?$/i]];
+    const flat = rows => rows.map(r => { const o = {Date: fmtD(r.date)};
+      for(const [label, rx] of ACC_COLS){ const k = Object.keys(r.all||{}).find(k => rx.test(k.trim())); if(k && r.all[k]!=null && r.all[k]!=="") o[label] = r.all[k]; }
+      return o; }).filter(o => Object.keys(o).length > 1);
+    const eps = vacEpisodes(c);
+    const epHtml = eps.length ? `<div class="b" style="padding-top:4px">${eps.map(ep => `
+      <div style="display:grid;grid-template-columns:110px 1fr;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)">
+        <div><b>${fmtD(ep.start)}</b>${ep.end && ep.end!==ep.start ? `<div class="small muted">to ${fmtD(ep.end)}</div>` : ""}</div>
+        <div><div><b>${esc(ep.proc || "Vascular access")}</b>${ep.hospital ? ` <span class="pill">${esc(ep.hospital)}</span>` : ""}
+          ${ep.done ? `<span class="pill ok">done</span>` : ep.referred ? `<span class="pill warn">referred – no report yet</span>` : ""}${ep.approved ? ` <span class="pill lo" title="approval on file">approved</span>` : ""}</div>
+          <div class="small" style="margin-top:3px">${ep.items.filter(e => e.action!=="Approval").map(e =>
+            `<div>${fmtD(e.date)} · ${esc(e.action)}${e.hospital ? " · " + esc(e.hospital) : ""} · <a href="#" data-doc="${e.fid}">open</a></div>`).join("")}</div></div></div>`).join("")}</div>`
+      : `<div class="empty">No VAC documents for this patient yet.</div>`;
+    const wc = c.wecare || [];
+    const vacReq = wc.filter(r => /vac|surgery/i.test(wcMap(r).get("Request type") || "") || wcMap(r).has("Approved primary procedure"));
+    const wcHtml = vacReq.length ? `<div class="card" style="margin-bottom:12px"><h3>VAC requests in WeCare <span class="muted">${vacReq.length} · click one to open it (referrals, approvals, reports) in the WeCare tab</span></h3>
+      <div class="b">${vacReq.map(r => { const nm = wcTitle(r); return `<div data-gowc="${r.id}" style="display:grid;grid-template-columns:100px 1fr auto;gap:10px;padding:6px 0;border-bottom:1px dashed var(--line);cursor:pointer">
+        <span>${fmtD(r.created)}</span><span><b>${esc(nm.text)}</b> <span class="small muted">#${r.id}</span></span><span class="pill ${WC_STATUS(r.status)}">${esc(r.status||"")}</span></div>`; }).join("")}</div></div>` : "";
+    return wcHtml + `<div class="card" style="margin-bottom:12px"><h3>Vascular access history <span class="muted">referral → procedure → report, oldest at the bottom</span></h3>${epHtml}</div>
+      <div class="card" style="margin-bottom:12px"><h3>Access on machine <span class="muted">per session</span></h3><div class="scroll">${table(flat(c.access_machine), null, {empty:"No vascular-access-on-machine extract with this patient yet."})}</div></div>
+      <div class="card"><h3>Access grading</h3><div class="scroll">${table(flat(c.access_grade), null, {empty:"No access grading extract with this patient yet."})}</div></div>`;
+  },
+  wecare(c){
+    // every WeCare request for this Medical ID: VAC (requested / approved procedures, outcome), approvals, notes,
+    // referrals and reports; exclusion reasons; open requests first
+    const wc = c.wecare || [], open = wc.filter(r => !/complet|closed|resolved|cancel|reject/i.test(r.status||""));
+    const exc = wc.filter(r => wcExcl(r));
+    if(!wc.length) return `<div class="empty">No WeCare requests with this Medical ID${S.wc && !S.wc.has_login ? " – set up the WeCare login in the WeCare tab at the top" : ""}.</div>`;
+    return `<div class="small muted" style="margin-bottom:8px">${wc.length} WeCare request${wc.length===1?"":"s"} · ${open.length} still open · ${exc.length} with an exclusion reason · read from WeCare every 30 minutes (read-only)</div>
+      ${exc.length ? `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--warn)"><h3>Exclusion reasons in WeCare</h3>${table(exc.map(r => ({...r, ...wcExcl(r)})),
+        [["created","Date",r=>fmtD(r.created)],["id","Request",r=>`#${r.id} <span class="small muted">${esc(r.subject||"")}</span>`,"wrap"],["status","Status",r=>`<span class="pill ${WC_STATUS(r.status)}">${esc(r.status||"")}</span>`],
+         ["reason","Exclusion reason",r=>`<b>${esc(r.reason||"")}</b>`,"wrap"],["evidence","Evidence",r=>esc(r.evidence||""),"wrap"]])}</div>` : ""}
+      ${open.length ? `<h3 style="margin:4px 0 8px;font-size:13px">Open requests</h3>${open.map(r => wecareCard(c.pid, r)).join("")}` : ""}
+      <h3 style="margin:12px 0 8px;font-size:13px">${open.length ? "Completed / closed" : "All requests"}</h3>${wc.filter(r => !open.includes(r)).map(r => wecareCard(c.pid, r)).join("")}`;
+  },
+  ic(c){
+    return `<div class="card" style="margin-bottom:12px"><h3>Serology</h3>${table(c.serology, [["date","Date",r=>fmtD(r.date)],["test","Test"],["result","Result",r=>`<span class="pill ${/non|neg|not det/i.test(r.result)?"ok":/react|pos|detected/i.test(r.result)?"hi":""}">${esc(r.result)}</span>`],["file","Source",srcCell]])}</div>
+      <div class="card"><h3>Vaccinations</h3>${table(c.vaccines, [["date","Date",r=>fmtD(r.date)],["vaccine","Vaccine",r=>`<b>${esc(r.vaccine)}</b>`],["x","Details",r=>esc(Object.entries(r.all||{}).filter(([k]) => !/name|^id$|vaccine|^date$|dob|age|clinic/i.test(k)).map(([k,v]) => k+": "+v).join(" · ")),"wrap"],["file","Source",srcCell]])}</div>`;
+  },
+  hosp(c){
+    const ev = c.events.filter(e => e.group==="Hospitalizations");
+    return `<div class="card" style="margin-bottom:12px"><h3>Hospitalisation report (N7)</h3><div class="scroll">${table(c.hosp.map(r => ({...r.all, _file:r.file})), null, {empty:"No hospitalisations in the N7 extracts."})}</div></div>
+      <div class="card"><h3>Discharge summaries <span class="muted">from renamed documents · unit admission referrals are under Encounters</span></h3>${eventsTable(ev, "No discharge summaries for this patient yet.")}</div>`;
+  },
+  excl(c){
+    return `<div class="small muted" style="margin-bottom:8px">Active = still listed in the newest exclusion log. An exclusion that drops out of the log is shown as ended.</div>
+      <div class="card scroll">${table(c.exclusions, [["active","Status",r=>r.active?`<span class="pill warn">Active</span>`:`<span class="pill" title="${esc(r.ended||"")}">Ended</span><div class="small muted">${esc(r.ended||"")}</div>`],
+        ["section","Group"],["code","Code",r=>`<span class="pill ${r.active?"warn":""}">${esc(r.code||"")}</span>`],["text","Exclusion",r=>`<span style="${r.active?"":"opacity:.6"}">${esc(r.text||"")}</span>`,"wrap"],
+        ["from","Valid from",r=>fmtD(r.from)],["until","Valid until",r=>fmtD(r.until)||`<span class="muted">open</span>`]], {empty:"No exclusions in the extracts."})}</div>
+      <div class="card" style="margin-top:12px"><h3>Exclusions in WeCare <span class="muted">exclusion reason on WeCare requests · newest first</span></h3>
+        ${table((c.wecare||[]).filter(r => wcExcl(r)).map(r => ({...r, ...wcExcl(r)})),
+          [["created","Date",r=>fmtD(r.created)],["id","Request",r=>`#${r.id} <span class="small muted">${esc(r.subject||"")}</span>`,"wrap"],["status","Status",r=>`<span class="pill ${WC_STATUS(r.status)}">${esc(r.status||"")}</span>`],
+           ["reason","Exclusion reason",r=>`<b>${esc(r.reason||"")}</b>`,"wrap"],["evidence","Evidence",r=>esc(r.evidence||""),"wrap"]], {empty:"No exclusion reasons on this patient's WeCare requests."})}</div>`;
+  },
+  notes(c){
+    if(!c.notes.length) return `<div class="empty">No notes-count extracts with this patient yet.</div>`;
+    const keys = [...new Set(c.notes.flatMap(n => Object.keys(n.counts)))];
+    return `<div class="card scroll"><table class="g"><thead><tr><th>Extract date</th>${keys.map(k => `<th class="num">${esc(k)}</th>`).join("")}<th>Source</th></tr></thead><tbody>
+      ${c.notes.map(n => `<tr><td>${fmtD(n.asof)}</td>${keys.map(k => `<td class="num ${n.counts[k]===0 && k!=="Closed TX"?"muted":""}">${n.counts[k]??""}</td>`).join("")}<td class="small muted">${esc(n.file)}</td></tr>`).join("")}</tbody></table>
+      <div class="b small muted">NPN nurse progress · LPDN lead physician admission · PN doctor progress · LPMN lead physician monthly · VAC-MPN VAC monthly physician note</div></div>`;
+  },
+  docs(c, pid){
+    const cats = {}; for(const d of c.docs) cats[d.cat] = (cats[d.cat]||0) + 1;
+    const sel = S.docSel[pid] || {cat:"All"};
+    const list = c.docs.filter(d => sel.cat==="All" || d.cat===sel.cat);
+    const cur = c.docs.find(d => d.fid===sel.fid);
+    const view = cur ? (/\.(png|jpe?g|gif|bmp)$/i.test(cur.ext) ? `<img class="v" src="/api/file?id=${cur.fid}">`
+      : /\.(pdf|tiff?)$/i.test(cur.ext) ? `<iframe src="/api/file?id=${cur.fid}"></iframe>`
+      : /\.(docx|xlsx|xlsm|xls|csv|txt)$/i.test(cur.ext) ? `<iframe src="/api/view?id=${cur.fid}"></iframe>`
+      : `<div class="empty">No preview for ${esc(cur.ext)} – use Open.</div>`) : `<div class="empty">Pick a document to preview it here.</div>`;
+    return `<div class="docs">
+      <div class="card cats"><div class="b">${[["All", c.docs.length], ...Object.entries(cats).sort()].map(([k,n]) => `<button data-cat="${esc(k)}" class="${sel.cat===k?"on":""}"><span>${esc(k)}</span><span>${n}</span></button>`).join("")}</div></div>
+      <div class="card list">${list.map(d => `<div class="item ${d.fid===sel.fid?"on":""}" data-fid="${d.fid}"><div>${esc(d.std||d.name)}</div>
+        ${d.std && d.std!==d.name ? `<div class="small muted">real file: ${esc(d.name)}</div>` : ""}<div class="small muted">${fmtD(d.date)} · ${esc(d.cat)}${d.ocr?" · OCR text":""}</div></div>`).join("") || `<div class="empty">No documents.</div>`}</div>
+      <div class="card viewer">${cur ? `<h3><span style="overflow:hidden;text-overflow:ellipsis">${esc(cur.name)}</span><span style="display:flex;gap:6px;flex:none">
+        ${cur.ocr_fid?`<button class="btn" data-ocr="${cur.ocr_fid}">OCR text</button>`:""}<button class="btn" data-open="${cur.fid}">Open</button><button class="btn" data-folder="${cur.fid}">Show in folder</button></span></h3>
+        <div class="small muted" style="padding:4px 12px">${esc(cur.folder)}</div>` : ""}${view}</div></div>`;
+  },
+  prof(c){
+    const rows = Object.entries(c.profile).map(([k,v]) => ({k, v:v.v, asof:v.asof, file:v.file}));
+    const cm = Object.entries(c.comorb).map(([k,v]) => ({k, v:v.v, asof:v.asof, file:v.file}));
+    const cols = [["k","Item",r=>`<b>${esc(r.k)}</b>`],["v","Value",r=>esc(/date|since|dob|started/i.test(r.k)?fmtD(r.v):r.v)],["asof","As of",r=>fmtD(r.asof)],["file","Source",srcCell]];
+    const mrow = c.master ? Object.entries(c.master.row).filter(([k,v]) => v!=="" && v!=="#N/A" && !/^Column\d+$/.test(k)) : [];
+    return `<div class="grid"><div class="card" style="grid-column:1/-1"><h3>Swidi DB master list <span class="muted">${c.master?esc(c.master.file):"this patient is not in the Swidi DB"}</span></h3>
+        <div class="b kvgrid" style="grid-template-columns:repeat(auto-fill,minmax(150px,max-content) minmax(160px,1fr))">${mrow.map(([k,v]) => `<span>${esc(k)}</span><span>${esc(/date|join|dob|stage/i.test(k)?fmtD(v):v)}</span>`).join("")}</div></div>
+      <div class="card"><h3>Demographics & registration <span class="muted">from N7 extracts</span></h3>${table(rows, cols)}</div>
+      <div class="card"><h3>Comorbidities</h3>${table(cm, cols, {empty:"No zero-time / comorbidity extract with this patient yet."})}</div>
+      <div class="card"><h3>From the patient folder</h3><div class="b kvgrid">${Object.entries(c.ident).map(([k,v]) => `<span>${esc(k.replace("_"," "))}</span><span>${esc(v)}</span>`).join("") || "<span class=muted>No MOH folder with this ID.</span>"}</div></div></div>`;
+  },
+  other(c){
+    const files = Object.entries(c.extra).sort((a,b) => String(b[1].asof).localeCompare(String(a[1].asof)));
+    if(!files.length) return `<div class="empty">Every extract with this patient was recognised and is shown in its own tab.</div>`;
+    return `<div class="muted small" style="margin-bottom:8px">Other spreadsheets on the share that mention this patient (trackers, reviews, action plans). Newest first – click to expand.</div>`
+      + files.map(([f, x], i) => `<details class="card" style="margin-bottom:6px" ${i===0?"open":""}><summary style="padding:7px 12px"><b>${esc(f)}</b> <span class="muted">${fmtD(x.asof)} · ${x.rows.length} row${x.rows.length>1?"s":""}</span></summary><div class="scroll">${table(x.rows)}</div></details>`).join("");
+  },
+};
+
+const HOOKS = {
+  kpi(c, pid){ const s = $("#kyear"); if(s) s.onchange = e => { S.sub[pid+"y"] = e.target.value; renderChart(pid); };
+    const p = $("#kprint"); if(p) p.onclick = () => window.print();
+    const y = s ? s.value : NOW_YM.slice(0, 4), order = censusOrder(), at = order.indexOf(pid);
+    const step = d => { if(!order.length) return; const i = at < 0 ? 0 : (at + d + order.length) % order.length; if(order[i] !== pid) goPatient(pid, order[i], y); };
+    const pv = $("#kprev"), nx = $("#knext"); if(pv) pv.onclick = () => step(-1); if(nx) nx.onclick = () => step(1);
+    const rv = $("#krev"); if(rv) rv.onchange = async e => {
+      const month = y === NOW_YM.slice(0, 4) ? NOW_YM : ymOf(y, 12);
+      c.reviewed = await api("/api/reviewed", {method:"POST", body:JSON.stringify({pid, month, done:e.target.checked})});
+      if(month === NOW_YM){ if(c.reviewed[month]) S.rev[pid] = c.reviewed[month]; else delete S.rev[pid]; }
+      renderChart(pid); }; },
+  review(c, pid){ $("#pane").onclick = async e => {
+    const card = e.target.closest("[data-iss]"); const u = e.target.closest("[data-undo]");
+    if(u){ await api("/api/undo", {method:"POST", body:JSON.stringify({id:+u.dataset.undo})}); return refreshChart(pid); }
+    if(!card) return;
+    const iss = c.issues.find(i => i.id===card.dataset.iss); const note = card.querySelector("[data-note]").value;
+    const o = e.target.closest("[data-opt]");
+    if(o) return applyOption(pid, iss, iss.options[+o.dataset.opt], note);
+    if(e.target.closest("[data-dismiss]")) return saveFix(pid, [{kind:"issue", key:iss.id, action:"dismiss", note}]);
+  }; },
+  meds(c, pid){
+    const pane = $("#pane");
+    pane.oninput = pane.onchange = e => { const t = e.target, st = S.rx[pid]; if(!st) return;
+      if(t.dataset.rxpick && e.type==="change" && t.value!==""){  // renew a current med on this prescription
+        const all = [...c.home_meds.items.map(m => ({med:m.med, freq:(m.comments||m.sched||"").trim(), dose:""})),
+                     ...c.hd_meds.items.map(m => ({med:m.med, freq:(m.sched||"").trim(), dose:m.dose||""}))];
+        const m = all[+t.value]; const first = st.items[0];
+        if(st.items.length===1 && !first.med) st.items = [];
+        st.items.push({on:true, med:m.med, dose:m.dose, freq:m.freq, dur:"30 days", qty:""}); renderChart(pid); return; }
+      if(t.dataset.rxi!=null) st.items[+t.dataset.rxi][t.dataset.rxk] = t.type==="checkbox" ? t.checked : t.value;
+      else if(t.dataset.rxf){ st[t.dataset.rxf] = t.value; if(t.dataset.rxf==="prescriber") lsSet("emr-prescriber", t.value); } };
+    pane.onclick = e => { const t = e.target.closest("button"); if(!t) return;
+      if(t.dataset.mh){ S.medOpen[t.dataset.mh] = !S.medOpen[t.dataset.mh]; renderChart(pid); return; }  // a medicine's history box
+      if(t.dataset.rxnew){ S.rxOpen[pid] = true; delete S.rx[pid]; renderChart(pid); }
+      else if(t.dataset.rxcancel){ S.rxOpen[pid] = false; renderChart(pid); }
+      else if(t.dataset.rxadd){ rxState(c, pid).items.push({on:true, med:"", dose:"", freq:"", dur:"", qty:""}); renderChart(pid); }
+      else if(t.dataset.rxcheck){ const st = rxState(c, pid); const add = st.items.filter(i => i.on && i.med.trim()).map(i => i.med.trim());
+        if(!add.length) return alert("Type at least one medicine first.");
+        st.check = {loading:true}; renderChart(pid);
+        api("/api/rxcheck", {method:"POST", body:JSON.stringify({pid, add})}).then(r => { st.check = r; renderChart(pid); })
+          .catch(err => { st.check = null; renderChart(pid); alert("Check failed: " + err); }); }
+      else if(t.dataset.rxprint==="new"){ const st = rxState(c, pid);
+        const data = {items: st.items.filter(i => i.on && i.med.trim()).map(({on, ...i}) => i), dx:st.dx, notes:st.notes, prescriber:st.prescriber};
+        if(!data.items.length) return alert("Tick at least one medication.");
+        t.disabled = true; t.textContent = "Opening in Excel…";
+        api("/api/rx", {method:"POST", body:JSON.stringify({pid, name:c.name, data})}).then(res => {
+          // opens on the clinic's Excel template (logos); if Excel is not available, the built-in page is printed
+          if(!res.excel) printRx(c, {...data, created:new Date().toLocaleString("en-GB")}, (S.mx[pid]||{}).clinic);
+          S.rxOpen[pid] = false; delete S.rx[pid]; loadMeds(pid); }).catch(err => { t.disabled = false; t.textContent = "Print & save"; alert("Could not save: " + err); }); }
+      else if(t.dataset.rxprint){ const r = ((S.mx[pid]||{}).rx||[]).find(x => String(x.id)===t.dataset.rxprint);
+        if(r) api("/api/rx", {method:"POST", body:JSON.stringify({pid, name:c.name, data:r, reprint:true})})
+          .then(res => { if(!res.excel) printRx(c, r, (S.mx[pid]||{}).clinic); }); }
+    };
+  },
+  enc(c, pid){ $("#pane").onclick = e => { const b = e.target.closest("[data-eg]"); if(b){ S.sub[pid+"enc"] = b.dataset.eg; return renderChart(pid); } docLink(pid)(e); }; },
+  access(c, pid){ wecareLoadAll(pid, c.wecare || []); $("#pane").onclick = async e => {
+    const go = e.target.closest("[data-gowc]");  // a VAC request line -> the WeCare tab, scrolled to that request
+    if(go){ S.sub[pid] = "wecare"; renderChart(pid); const el = document.getElementById("wc-" + go.dataset.gowc); if(el) el.scrollIntoView({block:"start"}); return; }
+    if(await wecareClick(pid, e)) return; docLink(pid)(e); }; },
+  wecare(c, pid){ wecareLoadAll(pid, c.wecare || []); $("#pane").onclick = e => wecareClick(pid, e); },
+  hist(c, pid){ $("#pane").onclick = docLink(pid); },
+  hosp(c, pid){ $("#pane").onclick = docLink(pid); },
+  flow(c){ const tb = $("#pane tbody"); if(tb) tb.onclick = e => { const tr = e.target.closest("[data-i]"); if(!tr) return; const r = c.sessions[+tr.dataset.i];
+    $("#rowdetail").innerHTML = `<div class="card" style="margin-top:12px"><h3>Session ${fmtD(r.date)} – every column in ${esc(r.file)}</h3><div class="b kvgrid">${Object.entries(r.all||{}).map(([k,v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("")}</div></div>`;
+    $("#rowdetail").scrollIntoView({behavior:"smooth"}); }; },
+  labs(c, pid){ $("#pane").onclick = e => {
+    const v = e.target.closest("[data-lk]");
+    if(v){ const l = c.labs.find(x => x.key===v.dataset.lk); if(l) return fixLab(pid, l); }
+    const tr = e.target.closest("[data-lab]"); if(tr){ S.sub[pid+"lab"] = tr.dataset.lab; renderChart(pid); } }; },
+  docs(c, pid){ $("#pane").onclick = e => {
+    const sel = S.docSel[pid] = S.docSel[pid] || {cat:"All"}; const t = e.target.closest("[data-cat],[data-fid],[data-open],[data-folder],[data-ocr]"); if(!t) return;
+    if(t.dataset.cat){ sel.cat = t.dataset.cat; renderChart(pid); }
+    else if(t.dataset.fid){ sel.fid = +t.dataset.fid; renderChart(pid); }
+    else if(t.dataset.ocr){ const fr = $(".viewer iframe, .viewer img.v, .viewer .empty"); if(fr) fr.outerHTML = `<iframe src="/api/view?id=${t.dataset.ocr}"></iframe>`; }
+    else api("/api/open", {method:"POST", body:JSON.stringify({id:+(t.dataset.open||t.dataset.folder), folder:!!t.dataset.folder})}).catch(err => alert(err)); }; },
+};
+
+/* ---------- Setup wizard: what a clinic tells Clinic EMR, one step at a time ---------- */
+const SU_STEPS = ["Clinic", "Shared folder", "Patient list", "Labs", "WeCare", "Finish"];
+const SU_ROLES = [["id","Patient ID (required)"],["name","Name"],["status","Status (active / died / transferred…)"],["shift","Shift"],["physician","Physician"],["sex","Sex"],["modality","Modality (HD / HDF)"],["allergy","Allergy"],["diagnosis","Diagnosis"]];
+$("#setupbtn").onclick = () => { S.cur = "setup"; render(); };
+const suPost = body => api("/api/setup", {method:"POST", body:JSON.stringify(body)});
+function renderSetup(){
+  if(!S.su){ $("#main").innerHTML = `<div class="empty">Loading setup…</div>`;
+    api("/api/setup").then(c => { S.su = {step:0, d:{...c, roots:c.roots||[], lab_dirs:c.lab_dirs||[], master_map:c.master_map||{}, active_values:c.active_values||[]}}; if(S.cur==="setup") renderSetup(); });
+    return; }
+  const su = S.su, d = su.d, st = su.step;
+  const path = (p, empty) => p ? `<code style="font-size:13px">${esc(p)}</code>` : `<span class="muted">${empty}</span>`;
+  const nav = `<div style="display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap">${SU_STEPS.map((s, i) => `<span class="pill ${i===st?"ok":i<st?"":"lo"}" data-sustep="${i}" style="cursor:pointer">${i+1}. ${s}</span>`).join("")}</div>`;
+  let body = "";
+  if(st === 0) body = `<h3>What is the clinic's name?</h3><p class="small muted">Shown in the EMR and printed on prescriptions. Al Borg activation codes are made for this exact name.</p>
+    <input id="su_name" value="${esc(d.clinic_name||"")}" style="width:420px" placeholder="e.g. DaVita Al Noor Dialysis Clinic">`;
+  if(st === 1) body = `<h3>Where are the clinic's extracts saved?</h3><p class="small muted">The shared folder the team saves N7 extracts and patient files into (e.g. "TMs Shared Folder"). Clinic EMR reads everything in it, including sub-folders, and never changes anything there.</p>
+    <div>${d.roots.length ? d.roots.map((r, i) => `<div style="margin:4px 0">${path(r)} <a href="#" data-sudel="roots|${i}">remove</a></div>`).join("") : path("", "No folder chosen yet")}</div>
+    <button class="btn" data-su="pick_root" style="margin-top:8px">Choose folder…</button>`;
+  if(st === 2){
+    const sh = (su.sheets||[]).find(s => s.sheet === (d.master_sheet || (su.sheets||[])[0]?.sheet)) || (su.sheets||[])[0];
+    body = `<h3>Which Excel file lists the clinic's patients?</h3><p class="small muted">Any Excel with the patients' IDs (Swidi DB, a census, your own list). Only the ID column is required; with a status column you choose which statuses mean an active patient. Without one, everyone in the file is active.</p>
+      <div>${path(d.master_db, "No file chosen yet")} <button class="btn" data-su="pick_master">Choose Excel…</button></div>
+      ${su.inspectErr ? `<div class="small" style="color:var(--hi);margin-top:6px">${esc(su.inspectErr)}</div>` : ""}
+      ${sh ? (sh.swidi ? `<div class="pill ok" style="margin-top:10px">Swidi DB recognised – read as it is (sheet ${esc(sh.sheet)})</div>` : `
+        <div style="margin-top:10px">Sheet: <select id="su_sheet">${su.sheets.map(s => `<option ${s.sheet===sh.sheet?"selected":""}>${esc(s.sheet)}</option>`).join("")}</select> <span class="small muted">${sh.ids} IDs found in the first rows</span></div>
+        <table class="g" style="margin-top:8px;max-width:760px"><tbody>${SU_ROLES.map(([role, label]) => `<tr><td>${label}</td><td><select data-role="${role}"><option value="">– not in this file –</option>${sh.columns.filter(Boolean).map(c => `<option ${d.master_map[role]===c?"selected":""}>${esc(c)}</option>`).join("")}</select></td></tr>`).join("")}</tbody></table>
+        ${d.master_map.status && su.values ? `<div style="margin-top:10px"><b>Which statuses mean an active (chronic) patient?</b><div>${su.values.map(([v, n]) => `<label style="display:inline-block;margin:3px 12px 3px 0"><input type="checkbox" data-actv="${esc(v)}" ${d.active_values.includes(v)?"checked":""}> ${esc(v)} <span class="muted small">(${n})</span></label>`).join("")}</div></div>` : ""}
+        <details style="margin-top:10px"><summary class="small">First rows of the file (to check the columns)</summary><table class="g small"><thead><tr>${sh.columns.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${sh.sample.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></details>`) : ""}`;
+  }
+  if(st === 3) body = `<h3>Where are the lab captures saved?</h3><p class="small muted">The folder(s) where the team saves lab captures (the monthly lab Excel files). Any sheet there with patient IDs and lab columns (Hb, PO4, K, Albumin… or "Lab name" + "Value") is read as lab results. Other sheets on the share (trackers, review lists) are never used for labs.</p>
+    <div>${d.lab_dirs.length ? d.lab_dirs.map((r, i) => `<div style="margin:4px 0">${path(r)} <a href="#" data-sudel="lab_dirs|${i}">remove</a></div>`).join("") : path("", "No lab folder chosen yet")}</div>
+    <button class="btn" data-su="pick_lab" style="margin-top:8px">Add lab captures folder…</button>
+    <div style="margin-top:12px"><label><input type="checkbox" id="su_n7x" ${d.lab_n7_extract?"checked":""}> Also use N7 lab exports ("Lab output" / all labs) found on the share</label></div>
+    <div style="margin-top:12px">Score cards folder (optional): ${path(d.score_cards_dir, "none")} <button class="btn" data-su="pick_sc">Choose…</button>${d.score_cards_dir ? ` <a href="#" data-su="clear_sc">remove</a>` : ""}</div>`;
+  if(st === 4) body = `<h3>WeCare (optional)</h3><p class="small muted">To show each patient's WeCare requests (VAC referrals, approvals, reports, exclusions), sign in with your own WeCare login (Local Authentication). It is saved encrypted on this PC only. You can skip this and do it later in the WeCare tab.</p>
+    <div>WeCare address: <input id="su_wurl" value="${esc(d.wecare_url||"")}" style="width:300px"></div>
+    <div style="margin-top:8px"><button class="btn" data-su="wecare_tab">Open the WeCare login…</button></div>`;
+  if(st === 5) body = `<h3>Ready</h3><div class="kvgrid" style="grid-template-columns:180px 1fr;max-width:900px">
+      <span>Clinic</span><b>${esc(d.clinic_name||"–")}</b><span>Shared folder</span><span>${d.roots.map(esc).join("<br>")||"–"}</span>
+      <span>Patient list</span><span>${esc(d.master_db||"– (patients come from the extracts)")}${d.master_map.id ? ` · ID column "${esc(d.master_map.id)}"` : ""}</span>
+      <span>Lab captures</span><span>${d.lab_dirs.map(esc).join("<br>")||"–"}${d.lab_n7_extract ? "<br>+ N7 lab exports" : ""}</span>
+      <span>Score cards</span><span>${esc(d.score_cards_dir||"–")}</span></div>
+    <p class="small muted" style="margin-top:10px">After Finish, Clinic EMR starts reading the shared folder. The first time takes a while (it reads every file once); the census fills in as it goes. You can come back here any time with the ⚙ button.</p>
+    <button class="btn" data-su="finish" style="border-color:var(--accent);color:var(--accent);font-weight:600">Finish</button>`;
+  if(!S.about) api("/api/about").then(a => { S.about = a; if(S.cur==="setup") renderSetup(); }).catch(() => {});
+  const ab = S.about, about = !ab ? "" : ab.ok ? `<span class="pill ok" title="${ab.files} files checked against the author's signature">✔ ${esc(ab.product)} by ${esc(ab.author)} · version ${esc(ab.version)} · signed</span>`
+    : ab.signed ? `<span class="pill hi" title="${esc((ab.changed||[]).join(", "))}">✖ ${esc(ab.problem)}</span>` : `<span class="pill">${esc(ab.problem)}</span>`;
+  $("#main").innerHTML = `<div class="census"><div class="bar"><h2>Clinic setup</h2><span class="muted">step ${st+1} of ${SU_STEPS.length}</span> ${about}</div>${nav}
+    <div class="card" style="flex:none;max-width:1000px"><div class="b">${body}
+      ${st < 5 ? `<div style="margin-top:16px;display:flex;gap:8px">${st ? `<button class="btn" data-su="back">◀ Back</button>` : ""}<button class="btn" data-su="next" style="border-color:var(--accent);color:var(--accent)">Next ▶</button></div>` : ""}
+      ${su.msg ? `<div class="small" style="margin-top:8px;color:var(--hi)">${esc(su.msg)}</div>` : ""}</div></div></div>`;
+  const grab = () => { const n = $("#su_name"); if(n) d.clinic_name = n.value.trim();
+    const x = $("#su_n7x"); if(x) d.lab_n7_extract = x.checked; const w = $("#su_wurl"); if(w) d.wecare_url = w.value.trim();
+    document.querySelectorAll("[data-role]").forEach(s => { d.master_map[s.dataset.role] = s.value; });
+    document.querySelectorAll("[data-actv]").forEach(c => { const v = c.dataset.actv; d.active_values = d.active_values.filter(a => a!==v); if(c.checked) d.active_values.push(v); }); };
+  const loadValues = async () => { su.values = null; if(d.master_map.status){ su.values = (await suPost({action:"values", path:d.master_db, sheet:d.master_sheet, column:d.master_map.status})).values; } renderSetup(); };
+  const sheetSel = $("#su_sheet"); if(sheetSel) sheetSel.onchange = e => { grab(); d.master_sheet = e.target.value; const sh = su.sheets.find(s => s.sheet===d.master_sheet); d.master_map = {...sh.guess}; loadValues(); };
+  document.querySelectorAll('[data-role="status"]').forEach(s => s.onchange = () => { grab(); loadValues(); });
+  $("#main").onclick = async e => {
+    const step = e.target.closest("[data-sustep]"); if(step){ grab(); su.step = +step.dataset.sustep; su.msg = ""; return renderSetup(); }
+    const del = e.target.closest("[data-sudel]"); if(del){ e.preventDefault(); const [k, i] = del.dataset.sudel.split("|"); d[k].splice(+i, 1); return renderSetup(); }
+    const b = e.target.closest("[data-su]"); if(!b) return; e.preventDefault(); grab(); su.msg = "";
+    const a = b.dataset.su;
+    try{
+      if(a === "pick_root"){ const p = (await suPost({action:"pick_folder", title:"The clinic's shared folder with the extracts"})).path; if(p && !d.roots.includes(p)) d.roots.push(p); }
+      if(a === "pick_lab"){ const p = (await suPost({action:"pick_folder", title:"The folder where lab captures are saved", start:d.roots[0]||""})).path; if(p && !d.lab_dirs.includes(p)) d.lab_dirs.push(p); }
+      if(a === "pick_sc"){ const p = (await suPost({action:"pick_folder", title:"The score cards folder", start:d.roots[0]||""})).path; if(p) d.score_cards_dir = p; }
+      if(a === "clear_sc") d.score_cards_dir = "";
+      if(a === "pick_master"){ const p = (await suPost({action:"pick_file", title:"The Excel that lists the clinic's patients", start:d.roots[0]||""})).path;
+        if(p){ d.master_db = p; su.inspectErr = ""; $("#main").querySelector(".b").insertAdjacentHTML("beforeend", `<div class="small muted">Reading the file…</div>`);
+          su.sheets = (await suPost({action:"inspect", path:p})).sheets;
+          if(!su.sheets.length){ su.inspectErr = "No column with 10-digit patient IDs was found in this file."; d.master_sheet = ""; d.master_map = {}; }
+          else { const sh = su.sheets[0]; d.master_sheet = sh.sheet; d.master_map = sh.swidi ? {} : {...sh.guess}; d.active_values = []; if(!sh.swidi && d.master_map.status) return loadValues(); } } }
+      if(a === "wecare_tab"){ await suPost({action:"save", data:{wecare_url:d.wecare_url}}); S.cur = "wecare"; return render(); }
+      if(a === "back"){ su.step = Math.max(0, st - 1); }
+      if(a === "next"){
+        if(st === 0 && !d.clinic_name) su.msg = "Please type the clinic's name.";
+        else if(st === 1 && !d.roots.length) su.msg = "Please choose the shared folder.";
+        else if(st === 2 && d.master_db && !(su.sheets||[{swidi:true}])[0].swidi && !d.master_map.id && !(su.sheets===undefined)) su.msg = "Please choose which column is the patient ID.";
+        else { await suPost({action:"save", data:{clinic_name:d.clinic_name, roots:d.roots, master_db:d.master_db, master_sheet:d.master_sheet, master_map:d.master_map, active_values:d.active_values,
+          lab_dirs:d.lab_dirs, lab_n7_extract:d.lab_n7_extract, score_cards_dir:d.score_cards_dir, wecare_url:d.wecare_url}}); su.step = st + 1; }
+      }
+      if(a === "finish"){ await suPost({action:"save", data:{finish:true}}); S.su = null; S.cur = "census"; S.setupShown = true; return render(); }
+    }catch(err){ su.msg = String(err); }
+    renderSetup();
+  };
+}
+
+/* ---------- WeCare (ServiceDesk Plus): the login, typed here once and kept encrypted on this PC ---------- */
+function renderWecare(msg){
+  if(!S.wc) $("#main").innerHTML = `<div class="empty">Loading…</div>`; else drawWecare(msg);
+  api("/api/wecare").then(w => { S.wc = w; if(S.cur==="wecare") drawWecare(msg); });
+}
+function drawWecare(msg){
+  const w = S.wc, when = x => x ? new Date(x*1000).toLocaleString() : "never";
+  if((w.has_login || S.viewer) && !S.wcl && !S.wclLoading){ S.wclLoading = true;  // the view-only copy has no login but has the data
+    api("/api/wecare/list").then(l => { S.wcl = l; S.wclLoading = false; if(S.cur==="wecare") drawWecare(); }).catch(() => { S.wclLoading = false; }); }
+  const pill = w.phase==="signed in" ? `<span class="pill ok">Signed in</span>` : w.phase==="sign-in failed" ? `<span class="pill hi">Sign-in failed</span>`
+    : w.phase==="signing in" || w.phase==="reading WeCare" ? `<span class="pill warn">${w.phase==="signing in"?"Signing in…":"Reading…"}</span>` : w.phase==="sync failed" ? `<span class="pill hi">Read failed</span>` : `<span class="pill">Not set up</span>`;
+  // the worklist: every WeCare request, filtered; a row opens the patient's chart on its WeCare tab
+  const WF = S.wcf = S.wcf || {status:"open", type:"", q:"", excl:false, mine:false};
+  const known = new Set(S.patients.filter(p => p.core).map(p => p.pid));
+  const isOpen = r => !/complet|closed|resolved|cancel|reject/i.test(r.status||"");
+  const all = S.wcl || [];
+  const types = [...new Set(all.map(r => r.type).filter(Boolean))].sort();
+  const statuses = [...new Set(all.map(r => r.status).filter(Boolean))].sort();
+  const q = WF.q.trim().toLowerCase();
+  const rows = all.filter(r => (WF.status==="open" ? isOpen(r) : !WF.status || r.status===WF.status) && (!WF.type || r.type===WF.type)
+    && (!WF.excl || r.exclusion || /exclu|dvexc|vac-?ex/i.test(r.reason||"")) && (!WF.mine || known.has(r.pid))
+    && (!q || [r.pid, r.name, r.subject, r.approved, r.reason, r.requester, String(r.id), wcTitle(r).text].some(x => String(x||"").toLowerCase().includes(q))));
+  const list = !w.has_login && !S.viewer ? "" : !S.wcl ? `<div class="empty">Loading the WeCare requests…</div>` : `
+    <div class="bar" style="margin-bottom:6px">
+      <select id="wcst"><option value="open" ${WF.status==="open"?"selected":""}>Open (not completed)</option><option value="" ${WF.status===""?"selected":""}>All statuses</option>${statuses.map(s => `<option ${WF.status===s?"selected":""}>${esc(s)}</option>`).join("")}</select>
+      <select id="wcty"><option value="">All request types</option>${types.map(s => `<option ${WF.type===s?"selected":""}>${esc(s)}</option>`).join("")}</select>
+      <label><input type="checkbox" id="wcex" ${WF.excl?"checked":""}> Exclusions only</label>
+      <label title="Patients in this clinic's census"><input type="checkbox" id="wcmine" ${WF.mine?"checked":""}> Our census patients only</label>
+      <input id="wcq" placeholder="Search name, ID, procedure, request #…" value="${esc(WF.q)}" style="width:260px">
+      <span class="muted">${rows.length} of ${all.length} requests</span></div>
+    <div class="card scroll" style="flex:1"><table class="g"><thead><tr><th>Created</th><th>#</th><th>Patient</th><th>Type</th><th>Status</th><th>Request (what happened)</th><th>By</th><th>Files</th></tr></thead><tbody>
+      ${rows.slice(0, 800).map(r => `<tr class="click" data-wp="${r.pid}"><td style="white-space:nowrap">${fmtD(r.created)}</td><td class="small muted">${r.id}</td>
+        <td><b>${esc(r.name||"")}</b><div class="small muted">${r.pid}${known.has(r.pid) ? "" : " · not in census"}</div></td><td class="small">${esc(r.type||"")}</td>
+        <td><span class="pill ${WC_STATUS(r.status)}">${esc(r.status||"")}</span></td>
+        <td class="wrap"><b>${esc(wcTitle(r).text)}</b><div class="small muted">WeCare: ${esc(r.subject||"")}</div></td>
+        <td class="small">${esc(r.requester||"")}</td><td>${r.files ? "📎" : ""}</td></tr>`).join("")}
+      </tbody></table>${rows.length > 800 ? `<div class="b small muted">Showing the newest 800 - narrow the filters or search.</div>` : ""}</div>`;
+  $("#main").innerHTML = `<div class="census"><div class="bar"><h2>WeCare</h2><span class="muted">${S.viewer ? "all WeCare requests · click a row to open the patient's WeCare tab · view-only copy" : "all requests visible to your account · click a row to open the patient's WeCare tab · read-only · refreshed every 30 min"}</span> ${S.viewer ? "" : pill}</div>
+    ${list}
+    <details class="card wclogin" style="flex:none;max-width:640px;margin-top:10px" ${!w.has_login || S.wcEdit || w.error ? "open" : ""}><summary class="b" style="cursor:pointer"><b>WeCare login</b> ${pill}</summary><div class="b">
+      ${w.has_login ? `<div>A login is saved on this PC (encrypted with your Windows account). Last successful sign-in: <b>${when(w.last_ok)}</b>${w.requests ? ` · ${w.requests} requests visible to this account` : ""}</div>
+        <div class="small" style="margin-top:6px">WeCare requests in the EMR: <b>${w.requests || 0}</b> · last read ${when(w.last_sync)} · read again every 30 minutes</div>
+        <div class="small" style="margin-top:6px">Documents (referrals / reports) for the shared viewer: ${w.docs && w.docs.phase !== "idle" ? `<b>downloading ${w.docs.done} of ${w.docs.total} requests</b> · ${w.docs.files} files so far` : `downloaded overnight (7 PM - 7 AM)${w.docs && w.docs.files ? ` · ${w.docs.files} files this run` : ""}`}
+          ${w.docs && w.docs.error ? ` · <span style="color:var(--hi)">${esc(w.docs.error)}</span>` : ""}
+          ${w.docs && w.docs.phase === "idle" ? ` · <a href="#" data-wc="docs" title="May sign you out of WeCare in your browser while it runs (WeCare allows one session per account)">download all now</a>` : ""}</div>
+        <div style="margin-top:10px;display:flex;gap:8px"><button class="btn" data-wc="sync" style="border-color:var(--accent);color:var(--accent)">Read WeCare now</button><button class="btn" data-wc="test">Test sign-in</button><button class="btn" data-wc="change">Change login</button><button class="btn" data-wc="forget">Forget login</button></div>` : ""}
+      ${!w.has_login || S.wcEdit ? `<div class="small muted" style="margin:${w.has_login?"12px":"0"} 0 8px">Your WeCare username and password, with <b>Local Authentication</b> (as on the WeCare login page). Saved encrypted on this PC only, used only to read WeCare - never shown, logged or sent anywhere else.</div>
+        <form id="wcform" style="display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center" autocomplete="off">
+          <label>Username</label><input id="wcuser" autocomplete="off" spellcheck="false">
+          <label>Password</label><input id="wcpass" type="password" autocomplete="new-password">
+          <span></span><span><button class="btn" type="submit" style="border-color:var(--accent);color:var(--accent);font-weight:600">Save and sign in</button> <span class="small muted">Local Authentication</span></span></form>` : ""}
+      ${w.error ? `<div class="small" style="margin-top:8px;color:var(--hi)">${esc(w.error)}</div>` : ""}
+      ${msg ? `<div class="small" style="margin-top:8px">${esc(msg)}</div>` : ""}</div></details></div>`;
+  const setF = (k, v) => { WF[k] = v; drawWecare(); };
+  if($("#wcst")){ $("#wcst").onchange = e => setF("status", e.target.value); $("#wcty").onchange = e => setF("type", e.target.value);
+    $("#wcex").onchange = e => setF("excl", e.target.checked); $("#wcmine").onchange = e => setF("mine", e.target.checked);
+    $("#wcq").oninput = e => { WF.q = e.target.value; clearTimeout(S.wcqT); S.wcqT = setTimeout(() => { drawWecare(); const i = $("#wcq"); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); }; }
+  const f = $("#wcform");
+  if(f) f.onsubmit = async e => { e.preventDefault();
+    const username = $("#wcuser").value.trim(), password = $("#wcpass").value; $("#wcpass").value = "";
+    S.wc = {...S.wc, phase:"signing in", error:null}; drawWecare();
+    try{ const r = await api("/api/wecare", {method:"POST", body:JSON.stringify({action:"login", username, password})});
+      S.wc = r; S.wcEdit = false; drawWecare(r.ok ? `Signed in - ${r.visible_requests ?? "?"} requests visible to this account.` : "");
+    }catch(err){ S.wc = {...S.wc, phase:"sign-in failed", error:String(err)}; drawWecare(); } };
+  $("#main").onclick = async e => { const row = e.target.closest("[data-wp]");
+    if(row && row.dataset.wp){ S.sub[row.dataset.wp] = "wecare"; return openChart(row.dataset.wp); }
+    const b = e.target.closest("[data-wc]"); if(!b) return;
+    if(b.dataset.wc==="change"){ S.wcEdit = true; return drawWecare(); }
+    if(b.dataset.wc==="forget" && !confirm("Remove the saved WeCare login from this PC?")) return;
+    if(b.dataset.wc==="docs"){ e.preventDefault(); if(!confirm("Download every WeCare document now?" + String.fromCharCode(10,10) + "WeCare allows one session per account, so while this runs (an hour or more) you may be signed out of WeCare in your browser.")) return; }
+    if(b.dataset.wc==="test"){ S.wc = {...S.wc, phase:"signing in"}; drawWecare(); }
+    if(b.dataset.wc==="sync"){ S.wc = {...S.wc, phase:"reading WeCare"}; drawWecare("Reading all WeCare requests (about 15 seconds)…"); }
+    const r = await api("/api/wecare", {method:"POST", body:JSON.stringify({action:b.dataset.wc})});
+    if(b.dataset.wc==="sync") S.wcl = null;
+    if(b.dataset.wc==="docs") setTimeout(function tick(){ if(S.cur!=="wecare") return; api("/api/wecare").then(w => { S.wc = w; drawWecare(); if(w.docs && w.docs.phase!=="idle") setTimeout(tick, 5000); }); }, 5000);
+    S.wc = r; drawWecare(b.dataset.wc==="test" && r.ok ? `Signed in - ${r.visible_requests ?? "?"} requests visible.` : r.synced ? `Read ${r.synced} requests from WeCare.` : r.error || ""); };
+}
+
+/* ---------- Al Borg labs (AlBorgLabFetch): where its Excel + PDFs are saved, run a fetch ---------- */
+function renderAlborg(msg){
+  if(!S.ab) $("#main").innerHTML = `<div class="empty">Loading…</div>`; else drawAlborg(msg);
+  api("/api/alborg").then(a => { S.ab = a; if(S.cur==="alborg") drawAlborg(msg); });
+}
+function drawAlborg(msg){
+  const a = S.ab, when = x => x ? new Date(x*1000).toLocaleString([], {day:"numeric", month:"short", hour:"2-digit", minute:"2-digit"}) : "never";
+  const sc = a.schedule || {};
+  const warn = !a.fetcher_ok ? `Fetcher not found in ${a.fetcher}` : !a.credentials ? "No Al Borg login in %LOCALAPPDATA%\ClinicEMR\alborg_credentials.txt" : "";
+  $("#main").innerHTML = `<div class="census">
+    <div class="bar"><h2>Al Borg labs</h2><span class="muted">results.alborgdx.com · Clinic EMR's own fetcher · this month's reports for the active patients · fetches when the EMR starts and at 6 AM and 6 PM · report PDFs are read, not saved</span></div>
+    <div class="card" style="flex:none"><h3>Where the labs are saved</h3><div class="b">
+      <div style="font-size:15px"><b>${esc(a.out_dir)}</b> ${a.is_default ? `<span class="pill">Clinic EMR data folder · default</span>` : ""}</div>
+      <div class="small muted" style="margin-top:4px">All_Patients_Labs.xlsx ${a.excel_exists ? "· updated " + when(a.excel_time) : "· not there yet - the next fetch creates it"}
+        · Clinic EMR reads its labs from this file</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" data-ab="pick" style="border-color:var(--accent);color:var(--accent);font-weight:600">Change folder…</button>
+        ${a.is_default ? "" : `<button class="btn" data-ab="downloads">Back to the default folder</button>`}
+        <button class="btn" data-ab="folder">Open folder</button>
+        <button class="btn" data-ab="excel" ${a.excel_exists ? "" : "disabled"}>Open Excel</button></div>
+      ${msg ? `<div class="small" style="margin-top:8px">${esc(msg)}</div>` : ""}</div></div>
+    <div class="card" style="flex:none"><h3>Patients fetched</h3><div class="b">
+      <div>${a.patients.source==="fallback" ? `<span class="pill warn">Fallback list</span> master_patients.xlsx - the Swidi DB could not be read on the last run`
+        : `<b>Swidi DB → Master_list, Status = Active</b> · ${a.patients.active_now} active patients now${a.patients.count ? ` · ${a.patients.count} on the last run` : ""} · read fresh every run, so new / transferred / died patients update by themselves`}</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" data-ab="swidi">Open Swidi DB</button>
+        <button class="btn" data-ab="fallback" title="Only used when the share can't be reached - column PatientNo">Open fallback list (master_patients.xlsx)</button></div></div></div>
+    <div class="card" style="flex:none"><h3>Fetch</h3><div class="b">
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        ${a.running ? `<span class="pill warn">Fetching now…</span>` : `<span class="muted">Last run: ${when(a.last_run)}</span>`}
+        <button class="btn" data-ab="run" ${a.running || warn ? "disabled" : ""}>Run fetch now</button>
+        ${warn ? `<span class="pill hi">${esc(warn)}</span>` : ""}</div>
+      <div style="margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <b>When the EMR is closed: Windows task at 6 AM and 6 PM</b>
+        ${!sc.exists ? `<span class="pill">Not set up</span>` : sc.enabled ? `<span class="pill ok">On</span>` : `<span class="pill lo">Off</span>`}
+        ${sc.enabled ? `<button class="btn" data-ab="off">Disable</button>` : `<button class="btn" data-ab="on">Enable</button>`}
+        ${sc.exists ? `<span class="small muted">Next run: ${esc(sc.enabled ? sc.next : "–")} · Last run: ${esc(sc.last)}
+          ${sc.last_ok ? "" : `· <span style="color:var(--hi,#c0392b)">last result ${esc(sc.last_result)}</span>`}</span>` : ""}</div></div></div>
+    <div class="card scroll" style="flex:1"><h3>Fetch log (latest)</h3><pre class="small" style="white-space:pre-wrap;margin:0;padding:8px 12px">${esc(a.log || "No runs yet.")}</pre></div></div>`;
+  const log = $("#main .card.scroll"); if(log) log.scrollTop = log.scrollHeight;
+  if(a.running) setTimeout(() => { if(S.cur==="alborg") renderAlborg(); }, 5000);
+  $("#main").onclick = async e => {
+    const b = e.target.closest("[data-ab]"); if(!b || b.disabled) return;
+    const post = body => api("/api/alborg", {method:"POST", body:JSON.stringify(body)});
+    try{
+      const act = b.dataset.ab;
+      if(act==="pick" || act==="downloads"){
+        let dir = a.default_dir;
+        if(act==="pick"){ b.textContent = "Choose the folder in the window that opened…"; dir = (await post({action:"pick"})).dir; }
+        if(!dir){ return renderAlborg(); }
+        const r = await post({action:"set", dir}); S.ab = r;
+        return renderAlborg(`Saved: new labs now go to ${r.out_dir}` + (r.notes.length ? ` (${r.notes.join(", ")})` : ""));
+      }
+      if(act==="run"){ const r = await post({action:"run"}); S.ab = r; return renderAlborg(r.started ? "Fetch started - the log below updates every few seconds." : "A fetch is already running."); }
+      if(act==="on" || act==="off"){ S.ab = await post({action:"schedule", on: act==="on"});
+        return renderAlborg(act==="on" ? "Automatic fetch switched on: daily at 6 AM and 6 PM (or as soon as the PC is on after a missed time)." : "Automatic fetch switched off - Run fetch now still works."); }
+      await post({action:"open", what:act});
+    }catch(err){ alert("Al Borg: " + err); renderAlborg(); }
+  };
+}
+
+/* ---------- render ---------- */
+let scrollMemo = {};
+function render(quiet){
+  if(quiet && S.rxOpen[S.cur] && (S.sub[S.cur]||"sum")==="meds"){ renderTabs(); return; }  // don't redraw a prescription being typed
+  const pane = $("#pane") || $("#main .scroll");
+  if(quiet && pane) scrollMemo[S.cur] = pane.scrollTop;
+  renderTabs();
+  if(S.cur==="census") renderCensus(); else if(S.cur==="alborg") renderAlborg(); else if(S.cur==="wecare") renderWecare(); else if(S.cur==="setup") renderSetup(); else renderChart(S.cur);
+  const p2 = $("#pane") || $("#main .scroll");
+  if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
+}
+api("/api/session", {method:"POST"}).finally(() => { poll(); setInterval(poll, 15000); });
+</script>
+</body>
+</html>

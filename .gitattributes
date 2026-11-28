@@ -1,0 +1,5 @@
+# kept on the owner PC, never in a release or on GitHub (git archive skips export-ignore files)
+"N7 automated extracts - starting prompt.md" export-ignore
+# Al Borg: installed for activated clinics (compiled, inside the signed ClinicEMR.zip) but its source is not published
+alborg.py export-ignore
+alborg_fetch/** export-ignore

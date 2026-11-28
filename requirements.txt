@@ -1,0 +1,10 @@
+# Clinic EMR - Python packages (installed by Install Clinic EMR.bat)
+openpyxl
+xlrd
+pdfplumber
+python-docx
+requests
+cryptography
+pywebview
+pywin32
+pandas
