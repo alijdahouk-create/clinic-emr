@@ -18,6 +18,10 @@ checks the signature and refuses a package that was changed by anyone else.
 
 Run the installer again to update; data, settings and logins are kept (`%USERPROFILE%\ClinicEMRData`).
 
+**Remove / start over:** run **Uninstall Clinic EMR.bat**. It stops Clinic EMR and removes the program and its
+shortcuts; type YES when asked to also delete the clinic's data (settings, patients, logins). Then run
+**Install Clinic EMR.bat** to install it again from the beginning.
+
 **Two clinics on one PC:** run **Install another clinic.bat** and type the other clinic's name. It gets its own
 program folder, data, settings, logins and desktop shortcut ("Clinic EMR - name"); the first clinic is not touched.
 
