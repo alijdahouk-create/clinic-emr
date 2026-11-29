@@ -768,8 +768,9 @@ function medLine(m){
   const route = (ROUTES.find(([re]) => re.test(d)) || [])[1] || "";
   const days = [...new Set((sched.match(/\b(sat|sun|mon|tue|wed|thu|fri)/gi) || []).map(x => x[0].toUpperCase() + x.slice(1, 3).toLowerCase()))];
   const grid = sched.match(/(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)\s*[-–—]\s*(\d+(?:\.\d+)?)(?:\s*[-–—]\s*(\d+(?:\.\d+)?))?/);
+  const wi = sched.match(/week\s*interval\s*(\d+)/i), every = wi && +wi[1] > 1 ? +wi[1] : 1;  // 'Week interval 2' = every 2 wk
   let freq = "", perWeek = each;
-  if(days.length){ freq = `×${days.length}/wk` + (days.length <= 3 ? ` (${days.join(" ")})` : ""); perWeek = each * days.length; }
+  if(days.length){ freq = `×${days.length}/${every > 1 ? every + "wk" : "wk"}` + (days.length <= 3 ? ` (${days.join(" ")})` : ""); perWeek = each * days.length / every; }
   else if(grid){ const parts = grid.slice(1).filter(x => x != null), n = parts.reduce((a, x) => a + +x, 0);
     freq = `${n}/day (${parts.join("-")})`; perWeek = (st ? +st[1] : 1) * n * 7; }
   else if(m.comments || (m.sched && !/dilut|allergy|slowly/i.test(m.sched))) freq = String(m.comments || m.sched).trim().slice(0, 40);
