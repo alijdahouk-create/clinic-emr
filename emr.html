@@ -1289,7 +1289,8 @@ function renderSetup(){
   if(!S.about) api("/api/about").then(a => { S.about = a; if(S.cur==="setup") renderSetup(); }).catch(() => {});
   const ab = S.about, about = !ab ? "" : ab.ok ? `<span class="pill ok" title="${ab.files} files checked against the author's signature">✔ ${esc(ab.product)} by ${esc(ab.author)} · version ${esc(ab.version)} · signed</span>`
     : ab.signed ? `<span class="pill hi" title="${esc((ab.changed||[]).join(", "))}">✖ ${esc(ab.problem)}</span>` : `<span class="pill">${esc(ab.problem)}</span>`;
-  $("#main").innerHTML = `<div class="census"><div class="bar"><h2>Clinic setup</h2><span class="muted">step ${st+1} of ${SU_STEPS.length}</span> ${about}</div>${nav}
+  const up = ab && ab.ok && ab.update ? ` <span class="small muted" title="${esc(ab.update.result||"")}">Updates: ${ab.update.auto ? "automatic (daily, only the author's signed versions)" : "off"}${ab.update.result ? " · last: " + esc(ab.update.result) : ""}</span> <a href="#" data-su="update_now" class="small">check now</a>` : "";
+  $("#main").innerHTML = `<div class="census"><div class="bar"><h2>Clinic setup</h2><span class="muted">step ${st+1} of ${SU_STEPS.length}</span> ${about}${up}</div>${nav}
     <div class="card" style="flex:none;max-width:1000px"><div class="b">${body}
       ${st < 5 ? `<div style="margin-top:16px;display:flex;gap:8px">${st ? `<button class="btn" data-su="back">◀ Back</button>` : ""}<button class="btn" data-su="next" style="border-color:var(--accent);color:var(--accent)">Next ▶</button></div>` : ""}
       ${su.msg ? `<div class="small" style="margin-top:8px;color:var(--hi)">${esc(su.msg)}</div>` : ""}</div></div></div>`;
@@ -1316,6 +1317,7 @@ function renderSetup(){
           if(!su.sheets.length){ su.inspectErr = "No column with 10-digit patient IDs was found in this file."; d.master_sheet = ""; d.master_map = {}; }
           else { const sh = su.sheets[0]; d.master_sheet = sh.sheet; d.master_map = sh.swidi ? {} : {...sh.guess}; d.active_values = []; if(!sh.swidi && d.master_map.status) return loadValues(); } } }
       if(a === "wecare_tab"){ await suPost({action:"save", data:{wecare_url:d.wecare_url}}); S.cur = "wecare"; return render(); }
+      if(a === "update_now"){ await api("/api/update", {method:"POST", body:"{}"}); alert("Looking for a newer version. If there is one, it is installed and Clinic EMR restarts by itself in a minute."); setTimeout(() => { S.about = null; if(S.cur==="setup") renderSetup(); }, 20000); return; }
       if(a === "back"){ su.step = Math.max(0, st - 1); }
       if(a === "next"){
         if(st === 0 && !d.clinic_name) su.msg = "Please type the clinic's name.";

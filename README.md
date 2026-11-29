@@ -18,6 +18,10 @@ checks the signature and refuses a package that was changed by anyone else.
 
 Run the installer again to update; data, settings and logins are kept (`%USERPROFILE%\ClinicEMRData`).
 
+**Updates are automatic:** once a day Clinic EMR checks GitHub for a newer version. It installs it only if it carries
+the author's digital signature (anything else is refused), keeps all settings, patients and logins, and restarts by
+itself. To check at once: ⚙ (setup) → "check now".
+
 **Remove / start over:** run **Uninstall Clinic EMR.bat**. It stops Clinic EMR and removes the program and its
 shortcuts; type YES when asked to also delete the clinic's data (settings, patients, logins). Then run
 **Install Clinic EMR.bat** to install it again from the beginning.

@@ -282,7 +282,8 @@ class Handler(BaseHTTPRequestHandler):
             import release_check
             if not hasattr(App, "about"):
                 App.about = release_check.check()
-            return self.send(200, App.about)
+            import updater
+            return self.send(200, {**App.about, "update": {**updater.state, "auto": E.load_settings().get("auto_update", True)}})
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())
@@ -528,6 +529,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.send(400, {"error": f"{type(e).__name__}: {e}"[:300]})
             return self.send(400, {"error": "bad action"})
+        if u.path == "/api/update":  # look for a newer signed release now (it installs and restarts by itself)
+            import updater
+            threading.Thread(target=updater.check, args=(restart_service,), daemon=True).start()
+            return self.send(200, {"started": True})
         if u.path == "/api/alborg/activate":  # the clinic pastes the owner's activation code
             import license
             code = str(body.get("code") or "").strip()
@@ -616,10 +621,32 @@ def single_instance():
     return k32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
 
 
+def restart_service():
+    """After an update: stop serving, free the port and the one-service lock, start the new version, exit."""
+    service.restarting = True  # the main thread waits for the new version to be started (see service())
+
+    def go():
+        try:
+            time.sleep(1)
+            srv = service.server
+            srv.shutdown()
+            srv.server_close()
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(service._mutex)
+            p = subprocess.Popen([pythonw(), os.path.abspath(__file__), "--service"], cwd=HERE,
+                                 creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP, close_fds=True)
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), f"restarting as process {p.pid}", flush=True)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        os._exit(0)
+    threading.Thread(target=go, daemon=True).start()
+
+
 def service():
     if running() or not single_instance():
         return  # a service is already running (or starting) on this PC
-    server = _Server(("127.0.0.1", PORT), Handler)
+    server = service.server = _Server(("127.0.0.1", PORT), Handler)
     server.daemon_threads = True
     with open(SERVER_INFO, "w", encoding="utf-8") as f:
         json.dump({"port": PORT, "token": App.token, "pid": os.getpid()}, f)
@@ -641,7 +668,11 @@ def service():
                 pass
             App.scanner.version += 1
         threading.Thread(target=wecare.docs_loop, args=(App.db, active_pids, docs_batch), daemon=True).start()
+        import updater  # installed copies: a newer signed release from GitHub is installed by itself (daily)
+        threading.Thread(target=updater.auto_loop, args=(restart_service,), daemon=True).start()
     server.serve_forever()
+    while getattr(service, "restarting", False):  # stopped for an update: restart_service() ends the process
+        time.sleep(1)
 
 
 def find_browser():
