@@ -77,6 +77,7 @@ input,select{font:inherit;color:var(--text);background:var(--panel);border:1px s
 #top{background:var(--top);color:var(--topfg);display:flex;align-items:center;gap:12px;padding:0 12px;height:44px;flex:none}
 #top .brand{font-weight:600;font-size:15px;letter-spacing:.3px;white-space:nowrap}
 #top .brand span{opacity:.6;font-weight:400}
+#top .brand small{font-weight:400;font-size:11px;opacity:.75;margin-left:6px;cursor:default}
 #search{width:280px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);color:var(--topfg)}
 #search::placeholder{color:rgba(232,238,245,.6)}
 #scan{margin-left:auto;font-size:12px;opacity:.85;display:flex;align-items:center;gap:8px;white-space:nowrap}
@@ -153,7 +154,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12px}
 </head>
 <body>
 <div id="top">
-  <div class="brand">Clinic EMR <span id="clinicname"></span></div>
+  <div class="brand">Clinic EMR <span id="clinicname"></span> <small id="authorby"></small></div>
   <input id="search" placeholder="Search patient name or ID…" autocomplete="off">
   <div id="scan"><span class="dot"></span><span id="scantext">connecting…</span>
     <button class="tbtn" id="scannow" title="Look for new or changed files now">Scan now</button>
@@ -225,6 +226,11 @@ async function poll(){
     S.alborgOk = !!st.alborg_allowed;
     const cn = ((st.settings || {}).clinic_name || "").replace(/^davita\s+/i, "").replace(/\s+dialysis\s+clinic$/i, "");
     if($("#clinicname").textContent !== (cn ? "· " + cn : "")) $("#clinicname").textContent = cn ? "· " + cn : "";
+    if(!S.aboutTop){ S.aboutTop = true;  // the author's name, with the result of the digital-signature check
+      api("/api/about").then(a => { const by = (a && a.author) || "Ali Dahouk", el = $("#authorby");
+        el.textContent = "by " + by + (a && a.ok ? " ✔" : a && a.signed ? " ✖ changed copy" : "");
+        el.title = a && a.ok ? `Signed by ${by} – version ${a.version}, all ${a.files} files unchanged` : (a && a.problem) || "";
+        if(a && a.signed && !a.ok) el.style.color = "#ff9a9a"; }).catch(() => { S.aboutTop = false; }); }
     if(st.setup_needed && !S.setupShown){ S.setupShown = true; S.cur = "setup"; render(); }
     let t = st.phase;
     if(st.viewer){  // the view-only copy: say how fresh its data is
