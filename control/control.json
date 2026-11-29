@@ -1,10 +1,8 @@
 {
  "product": "Clinic EMR",
- "issued": "2026-11-29T12:14:06",
+ "issued": "2026-11-29T12:17:53",
  "all_off": false,
- "off": [
-  "5691053640c07e29"
- ],
+ "off": [],
  "on": [],
  "message": "EMR is not active on this PC."
 }
