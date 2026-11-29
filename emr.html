@@ -1277,7 +1277,7 @@ function renderSetup(){
     <div style="margin-top:12px"><label><input type="checkbox" id="su_n7x" ${d.lab_n7_extract?"checked":""}> Also use N7 lab exports ("Lab output" / all labs) found on the share</label></div>
     <div style="margin-top:12px">Score cards folder (optional): ${path(d.score_cards_dir, "none")} <button class="btn" data-su="pick_sc">Choose…</button>${d.score_cards_dir ? ` <a href="#" data-su="clear_sc">remove</a>` : ""}</div>`;
   if(st === 4) body = `<h3>WeCare (optional)</h3><p class="small muted">To show each patient's WeCare requests (VAC referrals, approvals, reports, exclusions), sign in with your own WeCare login (Local Authentication). It is saved encrypted on this PC only. You can skip this and do it later in the WeCare tab.</p>
-    <div>WeCare address: <input id="su_wurl" value="${esc(d.wecare_url||"")}" style="width:300px"></div>
+    <div>WeCare address: <input id="su_wurl" value="${esc(d.wecare_url||"")}" style="width:300px" placeholder="http://server:port"> <span class="small muted">just the server – any page after it is dropped</span></div>
     <div style="margin-top:8px"><button class="btn" data-su="wecare_tab">Open the WeCare login…</button></div>`;
   if(st === 5) body = `<h3>Ready</h3><div class="kvgrid" style="grid-template-columns:180px 1fr;max-width:900px">
       <span>Clinic</span><b>${esc(d.clinic_name||"–")}</b><span>Shared folder</span><span>${d.roots.map(esc).join("<br>")||"–"}</span>

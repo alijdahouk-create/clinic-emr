@@ -12,7 +12,15 @@ import base64, ctypes, ctypes.wintypes as wt, json, os, re, threading, time
 
 import emr_core as E
 
-BASE = (E.load_settings().get("wecare_url") or "").rstrip("/")  # the clinic's WeCare address, set in the setup wizard
+def origin(url):
+    """Only 'http(s)://server:port' of a WeCare address: a link copied from the browser often carries a page
+    (…/WOListView.do, /app/itdesk/…) - signing in still works with it, but every data request would miss."""
+    from urllib.parse import urlsplit
+    u = urlsplit(str(url or "").strip())
+    return f"{u.scheme}://{u.netloc}" if u.scheme in ("http", "https") and u.netloc else str(url or "").strip().rstrip("/")
+
+
+BASE = origin(E.load_settings().get("wecare_url"))  # the clinic's WeCare address, set in the setup wizard
 LOGIN_FILE = os.path.join(E.DATA_DIR, "wecare_login.bin")
 FILES_DIR = os.path.join(E.DATA_DIR, "wecare")
 FIELDS_FILE = os.path.join(E.DATA_DIR, "wecare_fields.json")  # field names seen in WeCare (for mapping VAC data)
@@ -130,7 +138,14 @@ class Client:
             try:
                 return r.json()
             except ValueError:
-                raise RuntimeError(f"WeCare answered {r.status_code} without data for {path}")
+                if attempt == 1:  # a web page instead of data: often a session WeCare ended - sign in again once
+                    self.ok = False
+                    continue
+                title = re.search(r"<title[^>]*>([^<]{1,80})", r.text, re.I)
+                raise RuntimeError(f"WeCare sent a web page instead of data ({r.status_code}"
+                                   + (f", page '{title.group(1).strip()}'" if title else "")
+                                   + f", address {r.url.split('?')[0]}). Check the WeCare address in ⚙ setup: "
+                                   "it should be only the server, like http://server:port")
         raise PermissionError("WeCare did not accept the session")
 
     def download(self, url, dest):

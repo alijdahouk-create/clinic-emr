@@ -125,9 +125,9 @@ def save(d):
             ch[k] = bool(d[k])
     if "score_cards_dir" in d:
         ch["score_cards_dir"] = os.path.normpath(d["score_cards_dir"]) if d["score_cards_dir"] else ""
-    if "wecare_url" in d and str(d["wecare_url"]).startswith("http"):
-        ch["wecare_url"] = str(d["wecare_url"]).rstrip("/")
+    if "wecare_url" in d and str(d["wecare_url"]).strip().startswith("http"):
         import wecare
+        ch["wecare_url"] = wecare.origin(d["wecare_url"])  # only http://server:port, whatever page was copied
         wecare.BASE = ch["wecare_url"]  # used from the next sign-in on, no restart needed
     if d.get("finish"):
         ch["setup_done"] = True
