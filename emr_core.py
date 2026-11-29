@@ -34,6 +34,27 @@ DB_PATH = os.path.join(DATA_DIR, "emr.db")
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 os.makedirs(DATA_DIR, exist_ok=True)
 
+
+def install_id():
+    """A random id for THIS installation, made once and kept in the data folder (so it survives updates). It is what
+    the author's control panel switches on or off - never the typed clinic name, so spelling never matters."""
+    import secrets
+    p = os.path.join(DATA_DIR, "install_id.txt")
+    try:
+        with open(p, encoding="utf-8") as f:
+            v = f.read().strip()
+        if v:
+            return v
+    except OSError:
+        pass
+    v = secrets.token_hex(8)
+    try:
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(v)
+    except OSError:
+        pass
+    return v
+
 DEFAULTS = {
     # a new clinic starts blank: the setup wizard (Setup tab) fills these in; existing installs have them in settings.json
     "setup_done": False,

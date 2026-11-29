@@ -11,7 +11,7 @@ if exist "%~dp0..\dialysis-emr\logo.ico" set ICON=--icon "%~dp0..\dialysis-emr\l
 %PY% -m PyInstaller --noconfirm --onefile --windowed --name "Clinic EMR Viewer" %ICON% ^
   --add-data "%~dp0emr.html;." --paths "%~dp0." ^
   --hidden-import clinic_emr --hidden-import emr_core --hidden-import wecare --hidden-import alborg ^
-  --hidden-import review --hidden-import meds --hidden-import rx_excel --hidden-import publish --hidden-import updater ^
+  --hidden-import review --hidden-import meds --hidden-import rx_excel --hidden-import publish --hidden-import updater --hidden-import control --hidden-import checkin ^
   --exclude-module torch --exclude-module torchvision --exclude-module torchaudio --exclude-module tensorflow ^
   --exclude-module tensorboard --exclude-module scipy --exclude-module pandas --exclude-module matplotlib ^
   --exclude-module sklearn --exclude-module transformers --exclude-module cv2 --exclude-module numpy ^

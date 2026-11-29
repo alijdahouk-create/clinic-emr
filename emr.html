@@ -184,6 +184,7 @@ const freshTok = async () => {
 };
 const api = (p, o={}, retried) => fetch(p, {...o, cache:"no-store", headers:{...H, ...(o.headers||{})}}).then(async r => {
   if(r.ok) return r.json();
+  if(r.status===423){ const e = await r.json().catch(() => ({})); showBlocked(e.blocked || e.error); return Promise.reject(e.error || "switched off"); }
   if(r.status===403 && !retried){  // key refused: get the current one and try again
     const t = await freshTok();
     if(t){ setTok(t); return api(p, o, true); }
@@ -224,6 +225,8 @@ async function poll(){
     const dot = $("#scan .dot");
     dot.className = "dot" + (/reading|listing/.test(st.phase) ? " busy" : /error|not reach/.test(st.phase) ? " bad" : "");
     S.alborgOk = !!st.alborg_allowed;
+    if(st.blocked){ if(S.blocked !== st.blocked) showBlocked(st.blocked); return; }  // switched off by the author
+    if(S.blocked){ location.reload(); return; }  // switched on again
     const cn = ((st.settings || {}).clinic_name || "").replace(/^davita\s+/i, "").replace(/\s+dialysis\s+clinic$/i, "");
     if($("#clinicname").textContent !== (cn ? "· " + cn : "")) $("#clinicname").textContent = cn ? "· " + cn : "";
     if(!S.aboutTop){ S.aboutTop = true;  // the author's name, with the result of the digital-signature check
@@ -1295,7 +1298,7 @@ function renderSetup(){
   if(!S.about) api("/api/about").then(a => { S.about = a; if(S.cur==="setup") renderSetup(); }).catch(() => {});
   const ab = S.about, about = !ab ? "" : ab.ok ? `<span class="pill ok" title="${ab.files} files checked against the author's signature">✔ ${esc(ab.product)} by ${esc(ab.author)} · version ${esc(ab.version)} · signed</span>`
     : ab.signed ? `<span class="pill hi" title="${esc((ab.changed||[]).join(", "))}">✖ ${esc(ab.problem)}</span>` : `<span class="pill">${esc(ab.problem)}</span>`;
-  const up = ab && ab.ok && ab.update ? ` <span class="small muted" title="${esc(ab.update.result||"")}">Updates: ${ab.update.auto ? "automatic (daily, only the author's signed versions)" : "off"}${ab.update.result ? " · last: " + esc(ab.update.result) : ""}</span> <a href="#" data-su="update_now" class="small">check now</a>` : "";
+  const up = ab && ab.ok && ab.update ? ` <span class="small muted" title="${esc(ab.update.result||"")}">Updates: automatic (every 6 hours, only the author's signed versions)${ab.update.result ? " · last: " + esc(ab.update.result) : ""}</span> <a href="#" data-su="update_now" class="small">check now</a>` : "";
   $("#main").innerHTML = `<div class="census"><div class="bar"><h2>Clinic setup</h2><span class="muted">step ${st+1} of ${SU_STEPS.length}</span> ${about}${up}</div>${nav}
     <div class="card" style="flex:none;max-width:1000px"><div class="b">${body}
       ${st < 5 ? `<div style="margin-top:16px;display:flex;gap:8px">${st ? `<button class="btn" data-su="back">◀ Back</button>` : ""}<button class="btn" data-su="next" style="border-color:var(--accent);color:var(--accent)">Next ▶</button></div>` : ""}
@@ -1491,7 +1494,12 @@ function drawAlborg(msg){
 
 /* ---------- render ---------- */
 let scrollMemo = {};
+function showBlocked(msg){  // switched off by the author (kill switch): only his message, nothing else
+  S.blocked = msg || "Clinic EMR has been switched off by its author.";
+  $("#main").innerHTML = `<div class="empty" style="max-width:640px;margin:80px auto;text-align:center"><h2>Clinic EMR is switched off</h2><p style="font-size:15px">${esc(S.blocked)}</p><p class="small muted">Contact the author, Ali Dahouk. No data was deleted.</p></div>`;
+}
 function render(quiet){
+  if(S.blocked) return showBlocked(S.blocked);
   if(quiet && S.rxOpen[S.cur] && (S.sub[S.cur]||"sum")==="meds"){ renderTabs(); return; }  // don't redraw a prescription being typed
   const pane = $("#pane") || $("#main .scroll");
   if(quiet && pane) scrollMemo[S.cur] = pane.scrollTop;

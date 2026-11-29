@@ -31,6 +31,7 @@ def chart_fixed(con, pid):
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "emr.html")
 alborg = None  # the Al Borg module once loaded (load_alborg)
+BLOCKED = ""  # the author's message when this clinic is switched off (control.py)
 
 
 def load_alborg():
@@ -254,11 +255,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(204, b"", "image/x-icon")
         if not self.authed():
             return self.send(403, {"error": "forbidden"})
+        if BLOCKED and u.path not in ("/api/status", "/api/about"):
+            return self.send(423, {"error": BLOCKED, "blocked": BLOCKED})
         if u.path == "/api/status":
             # the window reloads when either the data or the rebuilt census changes
             st = dict(App.scanner.state, version=f"{App.view_version()}.{App.plist[0]}")
             st["settings"] = E.load_settings()
             st["viewer"] = VIEWER
+            st["blocked"] = BLOCKED
             import license
             st["alborg_allowed"] = (not VIEWER) and alborg is not None and license.allowed(E.load_settings())
             st["setup_needed"] = (not VIEWER) and not E.load_settings().get("setup_done")
@@ -283,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             if not hasattr(App, "about"):
                 App.about = release_check.check()
             import updater
-            return self.send(200, {**App.about, "update": {**updater.state, "auto": E.load_settings().get("auto_update", True)}})
+            return self.send(200, {**App.about, "update": {**updater.state, "auto": True}})
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())
@@ -394,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {"error": "forbidden"})
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
+        if BLOCKED and u.path != "/api/update":
+            return self.send(423, {"error": BLOCKED, "blocked": BLOCKED})
         if VIEWER and u.path not in ("/api/session", "/api/rxcheck"):
             return self.send(403, {"error": "This is the view-only Clinic EMR - changes are made on the main PC only"})
         if u.path == "/api/session":  # lets <iframe>/<img> load documents without the header
@@ -650,7 +656,20 @@ def service():
     server.daemon_threads = True
     with open(SERVER_INFO, "w", encoding="utf-8") as f:
         json.dump({"port": PORT, "token": App.token, "pid": os.getpid()}, f)
-    if not VIEWER:  # the main PC builds everything; the viewer only shows the published copy
+    global BLOCKED
+    import checkin, control, updater
+    if not VIEWER:
+        try:
+            control.check()  # the author's latest on/off notice, before anything starts
+        except Exception:
+            pass
+        BLOCKED = control.blocked()
+        threading.Thread(target=control.loop, args=(restart_service,), daemon=True).start()
+        threading.Thread(target=checkin.loop, daemon=True).start()  # tell the author's inbox this PC exists (on or off)
+        if BLOCKED:  # switched off by the author: no scanning, WeCare or Al Borg - updates still come in
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), "switched off by the author", flush=True)
+            threading.Thread(target=updater.auto_loop, args=(restart_service,), daemon=True).start()
+    if not VIEWER and not BLOCKED:  # the main PC builds everything; the viewer only shows the published copy
         import publish
         threading.Thread(target=App.scanner.run_forever, daemon=True).start()
         if load_alborg():
@@ -668,7 +687,7 @@ def service():
                 pass
             App.scanner.version += 1
         threading.Thread(target=wecare.docs_loop, args=(App.db, active_pids, docs_batch), daemon=True).start()
-        import updater  # installed copies: a newer signed release from GitHub is installed by itself (daily)
+        # installed copies: a newer signed release from GitHub is installed by itself (every 6 hours, always on)
         threading.Thread(target=updater.auto_loop, args=(restart_service,), daemon=True).start()
     server.serve_forever()
     while getattr(service, "restarting", False):  # stopped for an update: restart_service() ends the process

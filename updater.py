@@ -9,7 +9,7 @@ package and are never touched), installs any new Python packages, and restarts t
 working: the service comes back on the same port with the same access key.
 
 Only installed copies update (a program folder with RELEASE.json). A developer copy never updates itself.
-Settings: 'auto_update' (default on), 'update_url' (default: the GitHub package).
+Always on for installed copies - there is no setting to stop it. 'update_url' (default: the GitHub package).
 """
 import json, os, shutil, subprocess, sys, threading, time, urllib.request, zipfile
 
@@ -17,7 +17,7 @@ import emr_core as E
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_URL = "https://github.com/alijdahouk-create/clinic-emr/raw/main/ClinicEMR.zip"
-FIRST_CHECK_MIN, EVERY_HOURS = 10, 24
+FIRST_CHECK_MIN, EVERY_HOURS = 2, 6
 WORK = os.path.join(E.DATA_DIR, "update")
 state = {"checked": None, "result": "", "installed": None}
 _lock = threading.Lock()
@@ -38,7 +38,7 @@ def installed():
         return None
 
 
-def _download(url, dest):
+def _download(url, dest, zip_only=True):
     if not url.lower().startswith(("http://", "https://")):  # a package on a shared folder (or a local test copy)
         shutil.copyfile(url, dest)
         return
@@ -46,7 +46,7 @@ def _download(url, dest):
         req = urllib.request.Request(url, headers={"User-Agent": "ClinicEMR-updater", "Cache-Control": "no-cache"})
         with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
             shutil.copyfileobj(r, f)
-        if zipfile.is_zipfile(dest):
+        if not zip_only or zipfile.is_zipfile(dest):
             return
     except Exception:
         pass
@@ -59,7 +59,7 @@ def _download(url, dest):
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
                        timeout=300, env=dict(os.environ, CEMR_URL=url, CEMR_DEST=dest),
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if r.returncode != 0 or not zipfile.is_zipfile(dest):
+    if r.returncode != 0 or (zip_only and not zipfile.is_zipfile(dest)):
         raise RuntimeError((r.stderr or r.stdout or "download failed").strip().splitlines()[0][:160] if (r.stderr or r.stdout) else "download failed")
 
 
@@ -140,12 +140,11 @@ def _read(p):
 
 
 def auto_loop(restart):
-    """10 minutes after the service starts, then once a day."""
+    """2 minutes after the service starts, then every 6 hours. Always on: there is no setting to turn it off."""
     time.sleep(FIRST_CHECK_MIN * 60)
     while True:
         try:
-            if E.load_settings().get("auto_update", True):
-                check(restart)
+            check(restart)
         except Exception as e:
             log(f"check failed: {type(e).__name__}: {e}"[:300])
         time.sleep(EVERY_HOURS * 3600)
