@@ -1323,7 +1323,19 @@ function renderSetup(){
           if(!su.sheets.length){ su.inspectErr = "No column with 10-digit patient IDs was found in this file."; d.master_sheet = ""; d.master_map = {}; }
           else { const sh = su.sheets[0]; d.master_sheet = sh.sheet; d.master_map = sh.swidi ? {} : {...sh.guess}; d.active_values = []; if(!sh.swidi && d.master_map.status) return loadValues(); } } }
       if(a === "wecare_tab"){ await suPost({action:"save", data:{wecare_url:d.wecare_url}}); S.cur = "wecare"; return render(); }
-      if(a === "update_now"){ await api("/api/update", {method:"POST", body:"{}"}); alert("Looking for a newer version. If there is one, it is installed and Clinic EMR restarts by itself in a minute."); setTimeout(() => { S.about = null; if(S.cur==="setup") renderSetup(); }, 20000); return; }
+      if(a === "update_now"){
+        const before = S.about && S.about.update ? S.about.update.checked : null;
+        b.textContent = "checking…";
+        await api("/api/update", {method:"POST", body:"{}"});
+        for(let i = 0; i < 40; i++){  // up to 2 minutes: the result, or the restart with the new version
+          await new Promise(r => setTimeout(r, 3000));
+          try{ const ab = await api("/api/about"); const u = ab.update || {};
+            if(S.about && ab.version !== S.about.version){ S.about = ab; alert("Updated to version " + ab.version + ". The page reloads now."); location.reload(); return; }
+            if(u.checked && u.checked !== before && !/^updated/.test(u.result||"")){ S.about = ab; alert("Update check: " + u.result); renderSetup(); return; }
+          }catch(err){ /* restarting */ }
+        }
+        alert("No answer from the update check yet – look at 'Updates: … last:' on this screen in a few minutes.");
+        S.about = null; renderSetup(); return; }
       if(a === "back"){ su.step = Math.max(0, st - 1); }
       if(a === "next"){
         if(st === 0 && !d.clinic_name) su.msg = "Please type the clinic's name.";

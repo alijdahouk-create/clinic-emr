@@ -39,12 +39,28 @@ def installed():
 
 
 def _download(url, dest):
-    if url.lower().startswith(("http://", "https://")):
-        req = urllib.request.Request(url, headers={"User-Agent": "ClinicEMR-updater"})
+    if not url.lower().startswith(("http://", "https://")):  # a package on a shared folder (or a local test copy)
+        shutil.copyfile(url, dest)
+        return
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "ClinicEMR-updater", "Cache-Control": "no-cache"})
         with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
             shutil.copyfileobj(r, f)
-    else:  # a package on a shared folder (or a local test copy)
-        shutil.copyfile(url, dest)
+        if zipfile.is_zipfile(dest):
+            return
+    except Exception:
+        pass
+    # the same way the installer downloads: Windows' own web client, through the PC's proxy with the user's sign-in
+    # (clinic networks often need that - Python alone gets a proxy error there)
+    ps = ("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; "
+          "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
+          "[Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials; "
+          "Invoke-WebRequest -UseBasicParsing -Uri $env:CEMR_URL -OutFile $env:CEMR_DEST")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True,
+                       timeout=300, env=dict(os.environ, CEMR_URL=url, CEMR_DEST=dest),
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0 or not zipfile.is_zipfile(dest):
+        raise RuntimeError((r.stderr or r.stdout or "download failed").strip().splitlines()[0][:160] if (r.stderr or r.stdout) else "download failed")
 
 
 def _python():
@@ -70,7 +86,7 @@ def check(restart):
         try:
             _download(url, pkg)
         except Exception as e:
-            return log(f"could not download the latest version ({type(e).__name__}) - will try again later")
+            return log(f"could not download the latest version ({e}) - will try again later"[:300])
         stage = os.path.join(WORK, "new")
         try:
             with zipfile.ZipFile(pkg) as z:
