@@ -11,7 +11,13 @@ HERE = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
 # NOT under AppData: Windows redirects AppData writes of programs started from packaged apps (e.g. the Claude
 # desktop app) into a hidden private copy, so the service and the window ended up with two different key files
 # ('Window is out of date' after every update). The user's home folder is never redirected: one folder for all.
-DATA_DIR = os.environ.get("CLINIC_EMR_DATA") or os.path.join(os.path.expanduser("~"), "ClinicEMRData")
+try:  # a second clinic on the same PC: its own data folder and port (instance.json, written by the installer)
+    with open(os.path.join(HERE, "instance.json"), encoding="utf-8") as _f:
+        INSTANCE = json.load(_f)
+except (OSError, ValueError):
+    INSTANCE = {}
+DATA_DIR = (os.environ.get("CLINIC_EMR_DATA") or INSTANCE.get("data_dir")
+            or os.path.join(os.path.expanduser("~"), "ClinicEMRData"))
 SERVER_INFO = os.path.join(DATA_DIR, "server.json")
 ICON = next((p for p in (os.path.join(HERE, "logo.ico"), os.path.join(os.path.dirname(HERE), "dialysis-emr", "logo.ico"))
              if os.path.exists(p)), "")
@@ -77,9 +83,9 @@ def main():
         import webview
     except ImportError:
         return message("The window component is missing. In Clinic Hub run SETUP → Install / update packages.")
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DaVita.ClinicEMR")  # own taskbar button
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DaVita.ClinicEMR" + (f".{INSTANCE.get('port')}" if INSTANCE else ""))  # own taskbar button
     # the key goes in '?t=' (WebView2 drops '#…'); the page removes it from the address straight away
-    webview.create_window("Clinic EMR", f"http://127.0.0.1:{info['port']}/?t={info['token']}",
+    webview.create_window("Clinic EMR" + (f" - {INSTANCE['name']}" if INSTANCE.get("name") else ""), f"http://127.0.0.1:{info['port']}/?t={info['token']}",
                           width=1500, height=950, min_size=(900, 600), confirm_close=False, js_api=Api())
     # The window carries the key on EVERY request in its user agent ('ClinicEMR-Window/<key>'), so the service knows it
     # no matter what the page has stored: an old key kept in the window's storage or cookie (which caused 'Window is

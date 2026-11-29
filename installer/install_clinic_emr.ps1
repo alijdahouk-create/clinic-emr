@@ -1,10 +1,12 @@
-# Installs (or updates) Clinic EMR for the current Windows user - no admin rights needed.
+﻿# Installs (or updates) Clinic EMR for the current Windows user - no admin rights needed.
 #   1. Python 3.12 (per user) if it is missing, and the packages in requirements.txt
 #   2. the program: ClinicEMR.zip next to the installer if there is one, else the latest version from GitHub
 #   3. into %USERPROFILE%\ClinicEMR-app (data and settings stay in %USERPROFILE%\ClinicEMRData - never touched here)
 #   4. desktop shortcut + start-at-logon service, then opens Clinic EMR (its setup wizard opens by itself)
 # Run again any time to update: data, settings and logins are kept.
-param([switch]$NoStart, [switch]$NoShortcuts, [string]$AppDir = "")
+# A second clinic on the same PC:  install_clinic_emr.ps1 -Clinic "Name"  (its own program folder, data folder,
+# port and shortcuts "Clinic EMR - Name"; the first installation is not touched). Run it again the same way to update.
+param([switch]$NoStart, [switch]$NoShortcuts, [string]$AppDir = "", [string]$Clinic = "")
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
@@ -13,7 +15,10 @@ $RepoZip = "https://github.com/alijdahouk-create/clinic-emr/raw/main/ClinicEMR.z
 $PyVersion = "3.12.7"
 
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$App = if ($AppDir) { $AppDir } else { Join-Path $env:USERPROFILE "ClinicEMR-app" }
+$Slug = ($Clinic -replace '[^A-Za-z0-9]+', '-').Trim('-')
+if ($Clinic -and -not $Slug) { throw "Use letters or numbers in the clinic name (-Clinic)." }
+$App = if ($AppDir) { $AppDir } elseif ($Slug) { Join-Path $env:USERPROFILE "ClinicEMR-app-$Slug" } else { Join-Path $env:USERPROFILE "ClinicEMR-app" }
+$Label = if ($Clinic) { "Clinic EMR - $Clinic" } else { "Clinic EMR" }
 $Work = Join-Path $env:TEMP "ClinicEMR-install"
 function Step($t) { Write-Host ""; Write-Host "== $t" -ForegroundColor Cyan }
 
@@ -68,16 +73,30 @@ New-Item -ItemType Directory $App -Force | Out-Null
 robocopy $srcDir $App /E /NFL /NDL /NJH /NJS /NP /XD __pycache__ | Out-Null
 Write-Host "Installed in $App"
 
+# a second clinic: its own data folder and port, kept in instance.json (an update keeps the same ones)
+if ($Clinic) {
+    $instFile = Join-Path $App "instance.json"
+    if (Test-Path $instFile) { $inst = Get-Content $instFile -Raw | ConvertFrom-Json }
+    else {
+        $used = @(8790, 8791) + @(Get-ChildItem $env:USERPROFILE -Directory -Filter "ClinicEMR-app*" | ForEach-Object {
+            $f = Join-Path $_.FullName "instance.json"; if (Test-Path $f) { (Get-Content $f -Raw | ConvertFrom-Json).port } })
+        $port = 8792; while ($used -contains $port) { $port++ }
+        $inst = [pscustomobject]@{ name = $Clinic; data_dir = (Join-Path $env:USERPROFILE "ClinicEMRData-$Slug"); port = $port }
+        [IO.File]::WriteAllText($instFile, ($inst | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    }
+    Write-Host "Clinic: $($inst.name) - data in $($inst.data_dir), port $($inst.port)"
+}
+
 # ---- 4. shortcuts
 if (-not $NoShortcuts) {
 Step "Shortcuts"
 $sh = New-Object -ComObject WScript.Shell
 $icon = Join-Path $App "logo.ico"
-$lnk = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "Clinic EMR.lnk"))
+$lnk = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "$Label.lnk"))
 $lnk.TargetPath = $Pyw; $lnk.Arguments = "`"$App\clinic_emr_window.py`""; $lnk.WorkingDirectory = $App
 if (Test-Path $icon) { $lnk.IconLocation = $icon }
-$lnk.Description = "Clinic EMR"; $lnk.Save()
-$svc = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Startup")) "Clinic EMR service.lnk"))
+$lnk.Description = $Label; $lnk.Save()
+$svc = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Startup")) "$Label service.lnk"))
 $svc.TargetPath = $Pyw; $svc.Arguments = "`"$App\clinic_emr.py`" --service"; $svc.WorkingDirectory = $App; $svc.Save()
 Write-Host "Desktop shortcut and start-at-logon service created."
 }

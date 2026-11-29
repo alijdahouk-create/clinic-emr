@@ -18,6 +18,9 @@ checks the signature and refuses a package that was changed by anyone else.
 
 Run the installer again to update; data, settings and logins are kept (`%USERPROFILE%\ClinicEMRData`).
 
+**Two clinics on one PC:** run **Install another clinic.bat** and type the other clinic's name. It gets its own
+program folder, data, settings, logins and desktop shortcut ("Clinic EMR - name"); the first clinic is not touched.
+
 ## What it looks like
 The screenshots use a made-up clinic and made-up patients.
 

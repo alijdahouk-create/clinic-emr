@@ -16,7 +16,20 @@ warnings.filterwarnings("ignore")
 # NOT under AppData: Windows redirects AppData writes of programs started from packaged apps (e.g. the Claude
 # desktop app) into a hidden private copy, so the service and the window ended up with two different key files
 # ('Window is out of date' after every update). The user's home folder is never redirected: one folder for all.
-DATA_DIR = os.environ.get("CLINIC_EMR_DATA") or os.path.join(os.path.expanduser("~"), "ClinicEMRData")
+
+def _instance(folder):
+    """instance.json next to the program (written by the installer for a second clinic on the same PC):
+    {"name": ..., "data_dir": ..., "port": ...}. {} for the normal, single installation."""
+    try:
+        with open(os.path.join(folder, "instance.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+INSTANCE = _instance(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = (os.environ.get("CLINIC_EMR_DATA") or INSTANCE.get("data_dir")
+            or os.path.join(os.path.expanduser("~"), "ClinicEMRData"))
 DB_PATH = os.path.join(DATA_DIR, "emr.db")
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -1915,6 +1928,8 @@ def master_file(con):
             return fid, path
         if not best or (xd or "", mtime or 0) > best[2:]:
             best = (fid, path, xd or "", mtime or 0)
+    if want:  # the clinic chose its patient list: never fall back to another clinic's list found on the share
+        return None, None
     return best[:2] if best else (None, None)
 
 

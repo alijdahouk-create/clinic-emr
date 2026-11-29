@@ -59,7 +59,8 @@ PLIST = os.path.join(E.DATA_DIR, "patients.json")  # last census, shown instantl
 # CLINIC_EMR_VIEWER=1: the view-only copy other TMs run from the TMs share (viewer.py) - its own port, no scanning,
 # no WeCare / Al Borg, every change refused
 VIEWER = os.environ.get("CLINIC_EMR_VIEWER") == "1"
-PORT = 8791 if VIEWER else 8790
+# a second clinic on the same PC gets its own port (and data folder) from instance.json - see emr_core.INSTANCE
+PORT = int(os.environ.get("CLINIC_EMR_PORT") or (0 if VIEWER else E.INSTANCE.get("port") or 0) or (8791 if VIEWER else 8790))
 
 
 def _fp(s):
@@ -610,7 +611,8 @@ def single_instance():
     """One service per PC: a named Windows mutex, held for the life of the process. False if another has it."""
     import ctypes
     k32 = ctypes.windll.kernel32
-    service._mutex = k32.CreateMutexW(None, False, "Local\\ClinicEMRViewer" if VIEWER else "Local\\ClinicEMRService")
+    service._mutex = k32.CreateMutexW(None, False, "Local\\ClinicEMRViewer" if VIEWER else
+                                     "Local\\ClinicEMRService" + (f"-{PORT}" if PORT != 8790 else ""))
     return k32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
 
 
