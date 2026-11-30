@@ -46,8 +46,10 @@ def alborg_unlock_key():
 
 
 def alborg_authorized():
-    """True when this PC is allowed to use Al Borg (switched on by the author, or a valid pasted code)."""
-    return (not VIEWER) and bool(alborg_unlock_key())
+    """True when this PC is allowed to use Al Borg: switched on from the author's Control panel, or a valid pasted
+    activation code (the owner's own copy runs Al Borg from source and needs no unlock key)."""
+    import control, license
+    return (not VIEWER) and (bool(control.alborg_key()) or license.allowed(E.load_settings()))
 
 
 def load_alborg():
