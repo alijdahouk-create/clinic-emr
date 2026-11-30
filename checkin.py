@@ -4,7 +4,7 @@ Every few hours it sends only three things to CHECKIN_URL (the author's Google A
 install ID (emr_core.install_id), the clinic name the PC typed, and the version. Nothing from inside a chart is ever
 sent. A developer copy (no RELEASE.json) does not check in. If CHECKIN_URL is blank, check-in is simply off.
 """
-import json, os, subprocess, threading, time, urllib.request
+import json, os, socket, subprocess, threading, time, urllib.request
 
 import emr_core as E
 
@@ -53,9 +53,14 @@ def send_once():
         state["result"] = "check-in off"
         return False
     try:
+        try:
+            host = socket.gethostname()
+        except Exception:
+            host = ""
         _post(CHECKIN_URL, {"install_id": E.install_id(),
                             "clinic_name": E.load_settings().get("clinic_name") or "",
                             "version": _version(),
+                            "host": host,                     # the Windows PC name, to recognise an unnamed clinic
                             "pubkey": E.install_pubkey()})  # lets the author seal an Al Borg unlock to this PC
         state.update(sent=time.time(), result="ok")
         return True
