@@ -63,14 +63,13 @@ def code_key(code):
         return ""
 
 
-def unlock_addon(settings, app_dir, out_dir):
-    """Activated PC: decrypt the add-on from the package into out_dir. Returns out_dir, or '' when it cannot."""
+def unlock_addon(app_dir, out_dir, key):
+    """Activated PC: decrypt the add-on from the package into out_dir with the Al Borg key (from an activation code
+    or delivered by the author's Control panel). Returns out_dir, or '' when it cannot."""
     import io, zipfile
     blob = os.path.join(app_dir, "alborg_addon.bin")
-    if not (allowed(settings) and os.path.isfile(blob)):
-        return ""
-    k = code_key(settings.get("alborg_code"))
-    if not k:
+    k = key
+    if not (k and os.path.isfile(blob)):
         return ""
     try:
         from cryptography.fernet import Fernet

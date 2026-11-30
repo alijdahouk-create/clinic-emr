@@ -58,6 +58,20 @@ def blocked():
     return (n.get("message") or OFF_MESSAGE) if off else ""
 
 
+def alborg_key():
+    """The Al Borg unlock key the author's Control panel sealed to THIS PC (else ''). Only this PC can open it."""
+    if not installed():
+        return ""
+    blob = ((_saved().get("notice") or {}).get("alborg") or {}).get(E.install_id())
+    if not blob:
+        return ""
+    try:
+        import sealbox
+        return sealbox.unseal(E.install_private(), blob).decode()
+    except Exception:
+        return ""
+
+
 def check():
     """Read the latest notice. Returns True when this copy's on/off state changed."""
     state["checked"] = time.time()
@@ -83,13 +97,18 @@ def check():
     if (notice.get("issued") or "") <= ((_saved().get("notice") or {}).get("issued") or ""):
         state["result"] = "no new notice"
         return False
-    before = blocked()
+    before, before_ab = blocked(), alborg_key()
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump({"notice": notice, "saved": time.strftime("%Y-%m-%d %H:%M")}, f, indent=1)
-    after = blocked()
-    state["result"] = "switched OFF by the author" if after else "on"
+    after, after_ab = blocked(), alborg_key()
+    if before_ab and not after_ab:  # Al Borg switched off: remove the unlocked add-on from this PC
+        import shutil
+        shutil.rmtree(os.path.join(E.DATA_DIR, "alborg_addon"), ignore_errors=True)
+    changed = bool(before) != bool(after) or bool(before_ab) != bool(after_ab)
+    state["result"] = ("switched OFF by the author" if after else
+                       ("Al Borg switched " + ("on" if after_ab else "off") if bool(before_ab) != bool(after_ab) else "on"))
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "control:", state["result"], flush=True)
-    return bool(before) != bool(after)
+    return changed
 
 
 def loop(restart):

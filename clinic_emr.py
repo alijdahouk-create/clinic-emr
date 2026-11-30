@@ -34,9 +34,25 @@ alborg = None  # the Al Borg module once loaded (load_alborg)
 BLOCKED = ""  # the author's message when this clinic is switched off (control.py)
 
 
+def alborg_unlock_key():
+    """The Al Borg unlock key for this PC: the one the author's Control panel sealed to it, or the one inside a
+    pasted activation code. '' when Al Borg is not activated here."""
+    import control, license
+    k = control.alborg_key()
+    if k:
+        return k
+    s = E.load_settings()
+    return license.code_key(s.get("alborg_code")) if license.allowed(s) else ""
+
+
+def alborg_authorized():
+    """True when this PC is allowed to use Al Borg (switched on by the author, or a valid pasted code)."""
+    return (not VIEWER) and bool(alborg_unlock_key())
+
+
 def load_alborg():
-    """Al Borg: the source copy on the owner's PC, or else the encrypted add-on inside the signed package,
-    unlocked with this clinic's activation code (into the data folder). False when not available here."""
+    """Al Borg: the source copy on the owner's PC, or else the encrypted add-on inside the signed package, unlocked
+    with the key the author's Control panel sealed to this PC (or a pasted code). False when not available here."""
     global alborg
     if alborg is not None:
         return True
@@ -44,7 +60,8 @@ def load_alborg():
         import alborg as m
     except ImportError:
         import license
-        d = license.unlock_addon(E.load_settings(), HERE, os.path.join(E.DATA_DIR, "alborg_addon"))
+        key = alborg_unlock_key()
+        d = license.unlock_addon(HERE, os.path.join(E.DATA_DIR, "alborg_addon"), key) if key else ""
         if not d:
             return False
         if d not in sys.path:
@@ -264,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             st["viewer"] = VIEWER
             st["blocked"] = BLOCKED
             import license
-            st["alborg_allowed"] = (not VIEWER) and alborg is not None and license.allowed(E.load_settings())
+            st["alborg_allowed"] = alborg_authorized()
             st["setup_needed"] = (not VIEWER) and not E.load_settings().get("setup_done")
             if VIEWER:
                 try:
@@ -319,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
                              {"Content-Disposition": "inline"})
         if u.path == "/api/alborg" and alborg is None:
             return self.send(404, {"error": "Al Borg is not activated for this clinic"})
-        if u.path == "/api/alborg" and not __import__("license").allowed(E.load_settings()):
+        if u.path == "/api/alborg" and not alborg_authorized():
             return self.send(403, {"error": "Al Borg is not activated for this clinic"})
         if u.path == "/api/alborg":  # Al Borg labs tab: output folder, last fetch, log
             st = alborg.status()
@@ -553,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if u.path == "/api/alborg" and alborg is None:
             return self.send(404, {"error": "Al Borg is not activated for this clinic"})
-        if u.path == "/api/alborg" and not __import__("license").allowed(E.load_settings()):
+        if u.path == "/api/alborg" and not alborg_authorized():
             return self.send(403, {"error": "Al Borg is not activated for this clinic"})
         if u.path == "/api/alborg":  # Al Borg labs tab: pick / set the output folder, run a fetch, open files
             act = body.get("action")

@@ -172,6 +172,8 @@ const lsTok = () => { try{ return localStorage.getItem("emrt") || ""; }catch(e){
 const urlTok = (location.hash.match(/t=([^&]+)/)||[])[1] || (location.search.match(/[?&]t=([^&]+)/)||[])[1];
 let tok = urlTok || sessionStorage.getItem("emrt") || lsTok();
 try{ if(urlTok){ localStorage.setItem("emrt", tok); } sessionStorage.setItem("emrt", tok); }catch(e){}
+// My Patients app opens a chart directly: ...?t=KEY&p=<10-digit ID>
+const urlPid = ((location.search + location.hash).match(/[?&#]p=([12]\d{9})/)||[])[1];
 history.replaceState(null, "", "/");
 const H = {"X-Token": tok};
 const setTok = t => { tok = t; H["X-Token"] = t; try{ sessionStorage.setItem("emrt", t); localStorage.setItem("emrt", t); }catch(e){}
@@ -1509,7 +1511,7 @@ function render(quiet){
   const p2 = $("#pane") || $("#main .scroll");
   if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
 }
-api("/api/session", {method:"POST"}).finally(() => { poll(); setInterval(poll, 15000); });
+api("/api/session", {method:"POST"}).finally(() => { poll(); setInterval(poll, 15000); if(urlPid) openChart(urlPid); });
 </script>
 </body>
 </html>

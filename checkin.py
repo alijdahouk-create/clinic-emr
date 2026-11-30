@@ -55,7 +55,8 @@ def send_once():
     try:
         _post(CHECKIN_URL, {"install_id": E.install_id(),
                             "clinic_name": E.load_settings().get("clinic_name") or "",
-                            "version": _version()})
+                            "version": _version(),
+                            "pubkey": E.install_pubkey()})  # lets the author seal an Al Borg unlock to this PC
         state.update(sent=time.time(), result="ok")
         return True
     except Exception as e:
