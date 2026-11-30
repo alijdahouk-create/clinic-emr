@@ -776,7 +776,14 @@ function medLine(m){
   else if(grid){ const parts = grid.slice(1).filter(x => x != null), n = parts.reduce((a, x) => a + +x, 0);
     freq = `${n}/day (${parts.join("-")})`; perWeek = (st ? +st[1] : 1) * n * 7; }
   else if(m.comments || (m.sched && !/dilut|allergy|slowly/i.test(m.sched))) freq = String(m.comments || m.sched).trim().slice(0, 40);
-  return {name, txt: [name, dose, route, freq].filter(Boolean).join(" "), perWeek, timed: !!(days.length || grid)};
+  return {name, dose, route, freq, txt: [name, dose, route, freq].filter(Boolean).join(" "), perWeek, timed: !!(days.length || grid)};
+}
+// same medicine, same days and route listed as two strengths (e.g. Glandy 120 mg + 30 mg): show both on one line
+function combineDoses(ds){
+  const m = ds.map(d => d.match(/^(\d+(?:\.\d+)?)\s*(.*)$/));
+  if(m.every(Boolean) && m[0][2].trim() && new Set(m.map(x => x[2].trim())).size === 1)
+    return m.map(x => x[1]).join(" + ") + " " + m[0][2].trim();   // 120 + 30 mg
+  return ds.join(" + ");                                            // mixed units: 120 mg + 30 mcg
 }
 function medItems(c, row, ym, only){
   const out = [];
@@ -785,8 +792,20 @@ function medItems(c, row, ym, only){
       if(row.matches.some(x => String(m.med).toLowerCase().includes(x))) out.push({label, ...medLine(m)});
   // the same medicine listed twice in one extract, once without its schedule: keep the line with the schedule
   const seen = new Set();
-  return out.filter(x => !(!x.timed && out.some(o => o !== x && o.timed && o.label === x.label && o.name === x.name)))
+  const dedup = out.filter(x => !(!x.timed && out.some(o => o !== x && o.timed && o.label === x.label && o.name === x.name)))
     .filter(x => { const k = x.label + x.txt.toLowerCase(); if(seen.has(k)) return false; seen.add(k); return true; });
+  // merge the same medicine on the same list, days and route into one line that shows each strength (120 mg + 30 mg)
+  const groups = [], byKey = new Map();
+  for(const x of dedup){
+    const key = [x.label, x.name, x.route||"", x.freq||""].join("|");
+    if(byKey.has(key)) byKey.get(key).push(x); else { const g = [x]; byKey.set(key, g); groups.push(g); }
+  }
+  return groups.map(g => {
+    if(g.length === 1) return g[0];
+    const f = g[0], dose = combineDoses(g.map(p => p.dose).filter(Boolean));
+    return {...f, dose, txt: [f.name, dose, f.route, f.freq].filter(Boolean).join(" "),
+            perWeek: g.reduce((a, p) => a + (p.perWeek || 0), 0), timed: g.some(p => p.timed)};
+  });
 }
 // the latest month before ym that has this list (HD or Home), up to 3 months back - a month without an extract is not 'stopped'
 const prevListMonth = (c, kind, ym) => { let p = ym; for(let i = 0; i < 3; i++){ p = prevYm(p); if(((c[kind].months||{})[p] || []).length) return p; } return null; };
