@@ -163,6 +163,8 @@ def metrics(s):
         "fluid_pass": fluid_pass, "tier": tier, "idwg": _r(gain), "idwg_flag": idwg_flag,
         "ektv": _r(ektv, 2), "ektv_flag": ektv_flag,
         "map_pre": map_pre, "map_post": map_post, "map_flag": map_flag,
+        # unrounded copies: the workbook bands / averages on full precision (24.96 L is 23-25, not 25-27)
+        "x": {"tcv": tcv, "uf_rate": uf_rate, "idwg": gain, "hours": hours, "sub": sub, "uf_L": uf_L},
     }
 
 
@@ -202,33 +204,62 @@ def patient_hdf(sessions):
     """
     total = len(sessions)                                             # B: all modalities
     hdf = [s for s in sessions if s["m"]["hdf"]]                      # C: HDF sessions
-    tcv = [s["m"]["tcv"] for s in hdf if s["m"]["tcv"] is not None]
+    X = lambda s, k: (s["m"].get("x") or {}).get(k, s["m"].get(k))   # full-precision value
+    tcv = [X(s, "tcv") for s in hdf if X(s, "tcv") is not None]
     nh = len(hdf)
     below = sum(1 for v in tcv if v < 23)                            # J / I%
     near = sum(1 for v in tcv if 23 <= v < 25)                       # K
     mid = sum(1 for v in tcv if 25 <= v < 27)                        # L
     prem = sum(1 for v in tcv if v >= 27)                            # M
     atleast23 = sum(1 for v in tcv if v >= 23)                       # G%
-    uf_rates = [s["m"]["uf_rate"] for s in sessions if s["m"]["uf_rate"] is not None]
-    idwgs = [s["m"]["idwg"] for s in sessions if s["m"]["idwg"] is not None]
+    uf_rates = [X(s, "uf_rate") for s in sessions if X(s, "uf_rate") is not None]
+    idwgs = [X(s, "idwg") for s in sessions if X(s, "idwg") is not None]
     ektvs = [s["m"]["ektv"] for s in sessions if s["m"]["ektv"]]
-    hrs = [s["m"]["hours"] for s in hdf if s["m"]["hours"] is not None]
-    subs = [s["m"]["sub"] for s in hdf if s["m"]["sub"] is not None]
-    ufv = [s["m"]["uf_L"] for s in hdf if s["m"]["uf_L"] is not None]
+    hrs = [X(s, "hours") for s in hdf if X(s, "hours") is not None]
+    subs = [X(s, "sub") for s in hdf if X(s, "sub") is not None]
+    ufv = [X(s, "uf_L") for s in hdf if X(s, "uf_L") is not None]
     high_uf = sum(1 for s in sessions if s["m"]["uf_rate_flag"] == "High (>13 mL/kg/hr)")  # N
+    under240 = sum(1 for s in hdf if _n(s.get("time")) is not None and _n(s.get("time")) < 240)  # O
     avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None
     pct_below = _pct(below, nh)
+    # U: Probable Cause - Volume Below target (same order of tests as the workbook; R/S unrounded)
+    r_hrs = sum(hrs) / len(hrs) if hrs else None
+    s_sub = sum(subs) / len(subs) if subs else None
+    if not nh:
+        cause = ""
+    elif below == 0:
+        cause = "None — meeting target"
+    elif r_hrs is not None and r_hrs < 3.9:
+        cause = f"Shortened session time (avg {r_hrs:.1f} hrs, {under240} of {nh} sessions under 240 min)"
+    elif s_sub is not None and s_sub < 18:
+        cause = f"Low substitution volume (avg {s_sub:.1f}L) — check blood flow rate/access"
+    elif high_uf / nh > 0.3:
+        cause = "Frequent high UF rate limiting available substitution capacity"
+    else:
+        cause = "Mixed/unclear — review sessions individually"
     return {
         "total": total, "hdf": nh,
-        "avg_tcv": avg(tcv), "min_tcv": min(tcv) if tcv else None, "max_tcv": max(tcv) if tcv else None,
+        "avg_tcv": avg(tcv), "min_tcv": round(min(tcv), 2) if tcv else None, "max_tcv": round(max(tcv), 2) if tcv else None,
         "pct_target": _pct(atleast23, nh), "pct_premium": _pct(prem, nh), "pct_below": pct_below,
         "below": below, "near": near, "mid": mid, "prem": prem,
         "high_uf": high_uf, "avg_uf_rate": avg(uf_rates), "avg_idwg": avg(idwgs),
         "avg_ektv": round(sum(ektvs) / len(ektvs), 2) if ektvs else None,
         "avg_hours": avg(hrs), "avg_sub": avg(subs), "avg_uf_vol": avg(ufv),
+        "under240": under240, "cause": cause,
         # HDF_Per_Patient red flag: >=30% of a patient's HDF sessions below the 23L target
         "worklist": pct_below is not None and pct_below >= 30,
     }
+
+
+def patient_hdf_months(sessions):
+    """The HDF_Per_Patient row for each month the patient dialysed (the workbook is a monthly report),
+    newest month first."""
+    by = {}
+    for s in sessions:
+        m = str(s.get("date") or "")[:7]
+        if len(m) == 7:
+            by.setdefault(m, []).append(s)
+    return [{"month": m, **patient_hdf(by[m])} for m in sorted(by, reverse=True)]
 
 
 def patient_fluid(sessions):
@@ -362,7 +393,7 @@ def clinic_bp(patients):
         summary.append({"pid": p["pid"], "name": p["name"], "flagged": bp["flagged"],
                         "pre_high": bp["pre_high"], "post_high": bp["post_high"],
                         "avg_map_post": bp["avg_map_post"], "driver": bp["driver"],
-                        "meds": [m["class"] for m in bp["meds"]], "ddi": bp["ddi"]})
+                        "meds": bp["meds"], "ddi": bp["ddi"]})  # [{name, class}] from the current home-med list
         for r in bp["sessions"]:
             if r["map_post"] is not None and r["map_post"] > 105:  # High_PostMAP_Review: Post-MAP > 105
                 worklist.append({"pid": p["pid"], "name": p["name"], **r})

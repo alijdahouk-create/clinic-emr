@@ -102,6 +102,15 @@ table.g td{padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowra
 table.g td.wrap{white-space:normal;min-width:220px}
 table.g tr.click{cursor:pointer}table.g tr.click:hover td{background:var(--accent-soft)}
 .num{text-align:right;font-variant-numeric:tabular-nums}
+/* every table: full grid lines + light zebra rows; number columns centred under centred headings (th.num / td.num),
+   text columns left. Report tables (.lined, HDF / BP) centre every heading except text ones (th.l). */
+table.g th,table.g td{border:1px solid var(--line)}
+table.g th{vertical-align:bottom}
+table.g th.num,table.g td.num{text-align:center}
+table.g:not(.kpitable):not(.medtbl) tbody tr:nth-child(even) td{background:var(--panel2)}
+table.g tbody tr.click:hover td{background:var(--accent-soft)}
+table.g.lined th{text-align:center;white-space:normal;line-height:1.25}
+table.g.lined th.l{text-align:left}
 .H{color:var(--hi);font-weight:600}.L{color:var(--lo);font-weight:600}
 .pill{display:inline-block;padding:0 7px;border-radius:9px;font-size:11px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
 .pill.hi{background:var(--hi-bg);color:var(--hi);border-color:transparent}.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
@@ -212,6 +221,8 @@ const $ = s => document.querySelector(s);
 // Excel serial day numbers (e.g. 44504 = 04/11/2021) come through some extracts as plain numbers
 const xlSerial = d => { const s = String(d).trim(); if(!/^\d{5}(\.\d+)?$/.test(s)) return null; const n = +s; if(n < 20000 || n > 80000) return null;
   return new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 864e5).toISOString().slice(0, 10); };
+// N7 drug name as a clinician would write it: '#Bisoprolol (CONCOR) 5 mg_Tablet_oral' -> 'Bisoprolol (CONCOR) 5 mg tablet oral'
+const medLabel = n => String(n || "").replace(/^#\s*/, "").replace(/_/g, " ").replace(/\s+/g, " ").replace(/\b(Tablet|Capsule|Oral|Injection)\b/g, w => w.toLowerCase()).trim();
 const fmtD = d => { if(!d) return ""; d = xlSerial(d) || d; const [y,m,dd] = String(d).slice(0,10).split("-"); return y && m ? `${dd}/${m}/${y}` : d; };
 const n1 = v => v==null||v==="" ? "" : (typeof v==="number" ? (Math.round(v*100)/100) : v);
 
@@ -379,8 +390,8 @@ function renderCensus(){
       <label title="Patients whose KPI flow sheet is not yet ticked as reviewed for ${ymName(NOW_YM)}"><input type="checkbox" id="fnotrev" ${F.notrev?"checked":""}> Not reviewed this month (${S.patients.filter(p => p.core && stOf(p)==="Active" && !S.rev[p.pid]).length})</label>
       <label title="IDs that appear only in a file name or a tracker sheet, not in any clinical extract or patient folder"><input type="checkbox" id="fstray" ${F.stray?"checked":""}> Show other IDs found (${S.patients.length-ncore})</label>
       <span class="muted">${list.length} of ${ncore} patients</span></div>
-    <div class="card scroll" style="flex:1">${S.patients.length ? `<table class="g"><thead><tr><th>Patient</th><th>ID</th><th>Sex</th><th>Age</th><th>Status</th><th>Shift</th><th>Physician</th>
-      <th>Last session</th><th>Sessions</th><th>Hb</th><th>Kt/V</th><th>Alb</th><th>P</th><th>K</th><th>Docs</th><th>${MONTHS[+NOW_YM.slice(5)-1]} review</th></tr></thead><tbody>${rows}</tbody></table>`
+    <div class="card scroll" style="flex:1">${S.patients.length ? `<table class="g"><thead><tr><th>Patient</th><th>ID</th><th>Sex</th><th class="num">Age</th><th>Status</th><th>Shift</th><th>Physician</th>
+      <th>Last session</th><th class="num">Sessions</th><th class="num">Hb</th><th class="num">Kt/V</th><th class="num">Alb</th><th class="num">P</th><th class="num">K</th><th class="num">Docs</th><th>${MONTHS[+NOW_YM.slice(5)-1]} review</th></tr></thead><tbody>${rows}</tbody></table>`
       : `<div class="empty">Preparing the patient list (about a minute the first time). It appears here by itself — no need to refresh.</div>`}</div></div>`;
   $("#fst").onchange = e => { F.status = e.target.value; render(); };
   $("#foor").onchange = e => { F.oor = e.target.checked; render(); };
@@ -490,7 +501,7 @@ const legend = items => `<div class="chlegend">${items.map(([c,l,d]) => `<span><
 function table(rows, cols, opts={}){
   if(!rows.length) return `<div class="empty">${opts.empty || "Nothing found in the extracts yet."}</div>`;
   cols = cols || [...new Set(rows.flatMap(r => Object.keys(r)))].map(k => [k, k]);
-  return `<table class="g"><thead><tr>${cols.map(c => `<th>${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i) =>
+  return `<table class="g"><thead><tr>${cols.map(c => `<th class="${/\bnum\b/.test(c[3]||"") ? "num" : ""}">${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i) =>
     `<tr ${opts.click?`class="click" data-i="${i}"`:""}>${cols.map(c => { const v = typeof c[2]==="function" ? c[2](r) : esc(n1(r[c[0]]));
       return `<td class="${c[3]||""}">${v}</td>`; }).join("")}</tr>`).join("")}</tbody></table>`;
 }
@@ -1047,32 +1058,22 @@ const VIEWS = {
   hdf(c){
     const h = c.hdf || {}, hs = c.sessions.filter(s => s.m && s.m.hdf);
     if(!hs.length) return `<div class="empty">No HDF / HDF-OL sessions in the treatment log for this patient. (${c.sessions.length} session${c.sessions.length===1?"":"s"} total, all conventional HD.)</div>`;
-    const pct = v => v==null ? "–" : v + "%";
-    const tcls = t => /Premium|Target/.test(t||"") ? "ok" : /Near/.test(t||"") ? "warn" : /Below/.test(t||"") ? "hi" : "";
-    const tile = (lab, val, sub, cls) => `<div class="antile ${cls||""}"><span>${lab}</span><b>${val}</b>${sub?`<i>${sub}</i>`:""}</div>`;
-    const mm = h.mismatch;
-    const bar = [["Below (<23L)",h.below,"hi"],["Near (23-25L)",h.near,"warn"],["25-27L",h.mid,"ok"],["Premium (≥27L)",h.prem,"ok"]];
-    const cols = [["date","Date",r=>fmtD(r.date)],["mod","Mod"],["tcv","TCV (L)",r=>`<b class="${tcls(r.m.tier)==="hi"?"H":""}">${n1(r.m.tcv)??""}</b>`,"num"],
-      ["tier","Tier",r=>r.m.tier?`<span class="pill ${tcls(r.m.tier)}">${esc(r.m.tier.replace(/\s*\(.*\)/,""))}</span>`:""],
-      ["uf_L","UF (L)",r=>n1(r.m.uf_L)??"","num"],["sub","Sub. (L)",r=>n1(r.m.sub)??"","num"],
-      ["uf_rate","UF rate",r=>r.m.uf_rate==null?"":`<span class="${r.m.uf_rate>13?"H":""}">${n1(r.m.uf_rate)}</span>`,"num"],
-      ["idwg","IDWG %",r=>r.m.idwg==null?"":`<span class="${r.m.idwg>4?"H":""}">${n1(r.m.idwg)}</span>`,"num"],
-      ["ektv","eKt/V",r=>n1(r.m.ektv)??"","num"],["hours","Hrs",r=>n1(r.m.hours)??"","num"],["file","Source",srcCell]];
-    return `<div class="small muted" style="margin-bottom:10px">Total Convective Volume = UF Vol + Substitution Vol (L), the HDF dose. Tiers: ≥27 L premium · 25–27 target · 23–25 near · &lt;23 below. UF rate flagged &gt;13 mL/kg/hr, IDWG &gt;4%, eKt/V adequate ≥1.2. HDF / HDF-OL sessions only.</div>
-      ${mm?`<div class="card" style="border-left:4px solid var(--hi);margin-bottom:10px"><div class="b"><span class="pill hi">Modality discrepancy</span> ${esc(mm.detail)}.</div></div>`:""}
-      <div class="antiles" style="margin-bottom:12px">
-        ${tile("HDF sessions", h.hdf, `of ${h.total} total`)}
-        ${tile("Avg TCV", (n1(h.avg_tcv)??"–")+" L", `min ${n1(h.min_tcv)??"–"} · max ${n1(h.max_tcv)??"–"}`, tcls(h.avg_tcv>=25?"Target":h.avg_tcv>=23?"Near":"Below"))}
-        ${tile("≥23 L target", pct(h.pct_target), `premium ${pct(h.pct_premium)}`, h.pct_target>=70?"ok":"warn")}
-        ${tile("Below 23 L", pct(h.pct_below), `${h.below} session${h.below===1?"":"s"}`, h.worklist?"hi":"")}
-        ${tile("Avg UF rate", n1(h.avg_uf_rate)??"–", "mL/kg/hr", h.avg_uf_rate>13?"hi":"")}
-        ${tile("Avg IDWG", (n1(h.avg_idwg)??"–")+"%", "", h.avg_idwg>4?"warn":"")}
-        ${tile("Avg eKt/V", n1(h.avg_ektv)??"–", "", h.avg_ektv>=1.2?"ok":h.avg_ektv?"warn":"")}
-        ${h.worklist?tile("Worklist","⚑","≥30% below target","hi"):""}
-      </div>
-      <div class="card" style="margin-bottom:12px"><h3>Convective-volume distribution <span class="muted">${h.hdf} HDF sessions</span></h3>
-        <div class="b distro">${bar.map(([lab,n,cl])=>`<div class="distrow"><span class="small">${lab}</span><div class="track"><div class="fill ${cl}" style="width:${h.hdf?Math.round(100*n/h.hdf):0}%"></div></div><span class="small num">${n} (${h.hdf?Math.round(100*n/h.hdf):0}%)</span></div>`).join("")}</div></div>
-      <div class="card scroll">${table(hs, cols, {empty:"No HDF sessions."})}</div>`;
+    // one row per month = the workbook's HDF_Per_Patient sheet (which is a monthly report)
+    const mm = h.mismatch, pct = v => v==null ? "" : v + "%", v1 = v => n1(v) ?? "";
+    const rows = (h.months || []).filter(r => r.hdf).map(r => `<tr>
+      <td><b>${esc(monthName(r.month))}</b></td><td class="num">${r.total}</td><td class="num">${r.hdf}</td>
+      <td class="num"><b>${v1(r.avg_tcv)}</b></td><td class="num">${v1(r.min_tcv)}</td><td class="num">${v1(r.max_tcv)}</td>
+      <td class="num">${pct(r.pct_target)}</td><td class="num">${pct(r.pct_premium)}</td><td class="num">${pct(r.pct_below)}</td>
+      <td class="num">${r.below}</td><td class="num">${r.near}</td><td class="num">${r.mid}</td><td class="num">${r.prem}</td>
+      <td class="num">${r.high_uf}</td><td class="num">${r.under240}</td>
+      <td class="num">${v1(r.avg_uf_rate)}</td><td class="num">${v1(r.avg_idwg)}</td><td class="num">${v1(r.avg_hours)}</td>
+      <td class="num">${v1(r.avg_sub)}</td><td class="num">${v1(r.avg_uf_vol)}</td><td class="small">${esc(r.cause || "")}</td></tr>`).join("");
+    return `${mm?`<div class="card" style="border-left:4px solid var(--hi);margin-bottom:10px"><div class="b"><span class="pill hi">Modality discrepancy</span> ${esc(mm.detail)}.</div></div>`:""}
+      <div class="card scroll"><h3>HDF quality by month <span class="muted">same columns as the HDF_Per_Patient sheet · convective volume = UF vol + substitution vol, HDF / HDF-OL sessions only</span></h3>
+      <table class="g lined"><thead><tr><th class="l">Month</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
+        <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>
+        <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
   },
   bp(c){
     const b = c.bp || {}, rows = b.sessions || [];
@@ -1094,7 +1095,7 @@ const VIEWS = {
         ${b.driver?tile("Main driver", "", b.driver, dcls(b.driver)):""}
       </div>
       <div class="grid" style="margin-bottom:12px">
-        <div class="card"><h3>Antihypertensive medications <span class="muted">${(b.meds||[]).length}</span></h3><div class="b">${(b.meds||[]).length?b.meds.map(m=>`<div class="small" style="padding:2px 0">• ${esc(m.name)} <span class="pill">${esc(m.class)}</span></div>`).join(""):`<span class="muted">None identified on the home-med list.</span>`}</div></div>
+        <div class="card"><h3>Antihypertensive medications <span class="muted">${(b.meds||[]).length}</span></h3><div class="b">${(b.meds||[]).length?b.meds.map(m=>`<div class="small" style="padding:2px 0">• ${esc(medLabel(m.name))} <span class="pill">${esc(m.class)}</span></div>`).join(""):`<span class="muted">None identified on the home-med list.</span>`}</div></div>
         <div class="card"><h3>Possible interactions <span class="muted">${(b.ddi||[]).length}</span></h3><div class="b">${(b.ddi||[]).length?b.ddi.map(d=>`<div class="small" style="padding:3px 0"><span class="pill warn">${esc((d.a||"").replace(/\s*\(.*/,""))} + ${esc((d.b||"").replace(/\s*\(.*/,""))}</span> ${esc(d.note)}</div>`).join(""):`<span class="muted">None flagged (text-match only — not a substitute for pharmacy review).</span>`}</div></div>
       </div>
       <div class="card"><h3>MAP trend <span class="muted">last ${Math.min(rows.length,60)} sessions</span></h3>${lineChart([{data:rows.slice(0,60).filter(x=>x.map_pre!=null).map(x=>[x.date,x.map_pre]),color:"var(--chart1)"},{data:rows.slice(0,60).filter(x=>x.map_post!=null).map(x=>[x.date,x.map_post]),color:"var(--chart2)"}],{band:[0,105]})}${legend([["var(--chart1)","Pre MAP"],["var(--chart2)","Post MAP"]])}</div>
@@ -1618,7 +1619,10 @@ const anpct = v => v==null ? "–" : v + "%";
 function clinicTile(lab, val, sub, cls){ return `<div class="antile ${cls||""}"><span>${lab}</span><b>${val}</b>${sub?`<i>${sub}</i>`:""}</div>`; }
 function drawClinic(kind, d){
   (kind==="hdf" ? drawClinicHdf : drawClinicBp)(d);
-  const w = $("#main .clinicwrap"); if(w) w.onclick = e => { const tr = e.target.closest("[data-p]"); if(tr && tr.dataset.p) openChart(tr.dataset.p); };
+  const w = $("#main .clinicwrap"); if(w) w.onclick = e => {
+    const th = e.target.closest("[data-sort]");
+    if(th){ const k = th.dataset.sort, cur = S.bpSort || {k:"flagged", dir:-1}; S.bpSort = {k, dir: cur.k===k ? -cur.dir : -1}; return drawClinic(kind, d); }
+    const tr = e.target.closest("[data-p]"); if(tr && tr.dataset.p) openChart(tr.dataset.p); };
   const sel = $("#main .anmonth"); if(sel) sel.onchange = () => { S.anMonth[kind] = sel.value; renderClinic(kind); };
 }
 function drawClinicHdf(d){
@@ -1626,8 +1630,10 @@ function drawClinicHdf(d){
   const bar = [["Below (<23L)","below","hi"],["Near (23-25L)","near","warn"],["25-27L","mid","ok"],["Premium (≥27L)","prem","ok"]];
   const pr = d.per_patient.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b>${r.worklist?' <span class="pill hi">worklist</span>':''}</td>
     <td class="num">${r.total}</td><td class="num">${r.hdf}</td><td class="num">${n1(r.avg_tcv)??''}</td><td class="num">${r.min_tcv??''}</td><td class="num">${r.max_tcv??''}</td>
-    <td class="num ${r.pct_target>=70?'':'warn'}">${anpct(r.pct_target)}</td><td class="num">${anpct(r.pct_premium)}</td><td class="num ${r.worklist?'H':''}">${anpct(r.pct_below)}</td>
-    <td class="num ${r.avg_uf_rate>13?'H':''}">${n1(r.avg_uf_rate)??''}</td><td class="num ${r.avg_idwg>4?'H':''}">${n1(r.avg_idwg)??''}</td><td class="num">${n1(r.avg_ektv)??''}</td></tr>`).join("");
+    <td class="num">${anpct(r.pct_target)}</td><td class="num">${anpct(r.pct_premium)}</td><td class="num ${r.worklist?'H':''}">${anpct(r.pct_below)}</td>
+    <td class="num">${r.below}</td><td class="num">${r.near}</td><td class="num">${r.mid}</td><td class="num">${r.prem}</td><td class="num">${r.high_uf}</td><td class="num">${r.under240}</td>
+    <td class="num ${r.avg_uf_rate>13?'H':''}">${n1(r.avg_uf_rate)??''}</td><td class="num ${r.avg_idwg>4?'H':''}">${n1(r.avg_idwg)??''}</td>
+    <td class="num">${n1(r.avg_hours)??''}</td><td class="num">${n1(r.avg_sub)??''}</td><td class="num">${n1(r.avg_uf_vol)??''}</td><td class="small">${esc(r.cause||'')}</td></tr>`).join("");
   const mm = d.mismatch.map(r => `<tr class="click" data-p="${r.pid||''}"><td><b>${esc(r.patient)}</b></td><td>${esc(r.db)}</td><td>${esc(r.predominant)}</td><td class="num">${r.hdf}</td><td class="num">${r.hd}</td><td class="small">${esc(r.detail)}</td></tr>`).join("");
   $("#main").innerHTML = `<div class="clinicwrap census">
     <div class="bar"><h2>HDF quality <span class="muted small">${monthName(d.month)} · ${h.patients} active patients (Swidi DB)</span></h2>${monthPick("hdf", d)}<button class="btn" onclick="window.print()">Print</button>
@@ -1642,16 +1648,25 @@ function drawClinicHdf(d){
     <div class="card" style="margin-bottom:12px"><h3>Convective-volume distribution <span class="muted">${n} HDF sessions</span></h3>
       <div class="b distro">${bar.map(([lab,k,cl])=>`<div class="distrow"><span class="small">${lab}</span><div class="track"><div class="fill ${cl}" style="width:${n?Math.round(100*t[k]/n):0}%"></div></div><span class="small num">${t[k]} (${anpct(tp[k])})</span></div>`).join("")}</div></div>
     ${d.mismatch.length?`<div class="card" style="margin-bottom:12px;border-left:4px solid var(--hi)"><h3>Modality discrepancies <span class="muted">Swidi DB vs treatment log · ${d.mismatch.length}</span></h3>
-      <div class="scroll"><table class="g"><thead><tr><th>Patient</th><th>DB says</th><th>Log shows</th><th>HDF</th><th>HD</th><th>Detail</th></tr></thead><tbody>${mm}</tbody></table></div></div>`
+      <div class="scroll"><table class="g lined"><thead><tr><th class="l">Patient</th><th>DB says</th><th>Log shows</th><th>HDF</th><th>HD</th><th class="l">Detail</th></tr></thead><tbody>${mm}</tbody></table></div></div>`
       :`<div class="card" style="margin-bottom:12px"><div class="b"><span class="pill ok">No modality discrepancies</span> Every registered patient's DB modality matches their treatment log.</div></div>`}
     <div class="card scroll" style="flex:1"><h3>Per patient <span class="muted">sorted by % below target · click a row to open the chart</span></h3>
-      <table class="g"><thead><tr><th>Patient</th><th>Sess</th><th>HDF</th><th>Avg TCV</th><th>Min</th><th>Max</th><th>%≥23</th><th>%≥27</th><th>%&lt;23</th><th>UF rate</th><th>IDWG%</th><th>eKt/V</th></tr></thead><tbody>${pr}</tbody></table></div></div>`;
+      <table class="g lined"><thead><tr><th class="l">Patient</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
+        <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>
+        <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead><tbody>${pr}</tbody></table></div></div>`;
 }
+// clinic BP table: click a number heading to sort by it (click again to flip high/low)
+const BP_SORT = [["flagged","Flagged sessions"],["pre_high","Pre-MAP >105 sessions"],["post_high","Post-MAP >105 sessions"],["avg_map_post","Avg post-MAP"]];
+function bpSortHead(k, label){ const s = S.bpSort || {k:"flagged", dir:-1};
+  return `<th data-sort="${k}" style="cursor:pointer" title="Sort by ${label}">${label}${s.k===k ? (s.dir<0 ? " ▼" : " ▲") : ""}</th>`; }
 function drawClinicBp(d){
-  const sm = d.summary.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num ${r.flagged?'H':''}">${r.flagged}</td>
-    <td class="num">${r.pre_high}</td><td class="num ${r.post_high?'H':''}">${r.post_high}</td><td class="num ${r.avg_map_post>105?'H':''}">${n1(r.avg_map_post)??''}</td>
+  const so = S.bpSort || {k:"flagged", dir:-1};
+  const list = [...d.summary].sort((a, b) => ((b[so.k] ?? -1) - (a[so.k] ?? -1)) * -so.dir || String(a.name).localeCompare(String(b.name)));
+  const sm = list.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num ${r.flagged?'H':''}">${r.flagged}</td>
+    <td class="num ${r.pre_high?'H':''}">${r.pre_high}</td><td class="num ${r.post_high?'H':''}">${r.post_high}</td>
+    <td class="num">${r.avg_map_post==null?'':r.avg_map_post>105?`<span class="pill hi" title="Average post-dialysis MAP above 105">${n1(r.avg_map_post)} ▲ high</span>`:n1(r.avg_map_post)}</td>
     <td>${r.driver?`<span class="pill ${/Fluid/.test(r.driver)?'warn':/No AntiHTN/.test(r.driver)?'hi':''}">${esc(r.driver)}</span>`:''}</td>
-    <td class="small">${(r.meds||[]).map(m=>esc(m.replace(/\s*\(.*/,''))).join(", ")}</td><td class="num">${(r.ddi||[]).length||''}</td></tr>`).join("");
+    <td class="small" style="white-space:normal">${(r.meds||[]).map(m=>`<div style="padding:1px 0">${esc(medLabel(m.name))} <span class="muted">· ${esc(String(m.class).replace(/\s*\(.*/,''))}</span></div>`).join("") || '<span class="muted">none on current home meds</span>'}</td><td class="num">${(r.ddi||[]).length||''}</td></tr>`).join("");
   const wl = d.worklist.map(r => `<tr class="click" data-p="${r.pid}"><td>${fmtD(r.date)}</td><td><b>${esc(r.name)}</b></td>
     <td class="num ${r.map_pre>105?'H':''}">${n1(r.map_pre)??''}</td><td class="num H">${n1(r.map_post)??''}</td>
     <td>${r.flag&&r.flag!=="OK"?`<span class="pill ${r.flag==="Pre & Post High"?'hi':'warn'}">${esc(r.flag)}</span>`:''}</td>
@@ -1663,10 +1678,10 @@ function drawClinicBp(d){
       ${clinicTile("Patients", d.totals.patients, "")}
       ${clinicTile("Post-MAP > 105", d.totals.flagged_sessions, "flagged sessions", d.totals.flagged_sessions?"hi":"ok")}
     </div>
-    <div class="card scroll" style="margin-bottom:12px"><h3>Per patient <span class="muted">most flagged first · click to open</span></h3>
-      <table class="g"><thead><tr><th>Patient</th><th>Flagged</th><th>Pre&gt;105</th><th>Post&gt;105</th><th>Avg MAP post</th><th>Main driver</th><th>Antihypertensives</th><th>DDI</th></tr></thead><tbody>${sm}</tbody></table></div>
+    <div class="card scroll" style="margin-bottom:12px"><h3>Per patient <span class="muted">click a number heading to sort · click a patient to open</span></h3>
+      <table class="g lined"><thead><tr><th class="l">Patient</th>${BP_SORT.map(([k, l]) => bpSortHead(k, l)).join("")}<th class="l">Main driver</th><th class="l" style="min-width:300px">Antihypertensives on current home meds</th><th>DDI</th></tr></thead><tbody>${sm}</tbody></table></div>
     <div class="card scroll" style="flex:1"><h3>High Post-MAP worklist <span class="muted">Post-MAP &gt; 105 · ${d.worklist.length} sessions</span></h3>
-      <table class="g"><thead><tr><th>Date</th><th>Patient</th><th>MAP pre</th><th>MAP post</th><th>Flag</th><th>Likely driver</th></tr></thead><tbody>${wl}</tbody></table></div></div>`;
+      <table class="g lined"><thead><tr><th class="l">Date</th><th class="l">Patient</th><th>MAP pre</th><th>MAP post</th><th class="l">Flag</th><th class="l">Likely driver</th></tr></thead><tbody>${wl}</tbody></table></div></div>`;
 }
 function render(quiet){
   if(S.blocked) return showBlocked(S.blocked);

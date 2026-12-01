@@ -2075,8 +2075,22 @@ def clinic_analytics(con, month=None):
     for pid, d, k, data, fid, path, xd, mtime in con.execute(*sql):
         if pid in active:
             rows_by.setdefault(pid, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
-    for pid, k in con.execute(f"SELECT DISTINCT pid, k FROM records WHERE kind='home_med' AND pid IN ({ph})", tuple(active)):
-        meds_by.setdefault(pid, []).append(k)
+    # CURRENT home meds only = the patient's newest N7 home-medication extract (same rule as the chart's
+    # Medications tab), not every medicine ever listed - stopped drugs must not count as antihypertensives
+    snap = {}
+    for pid, k, xd, mtime, fid in con.execute(
+            f"""SELECT r.pid, r.k, f.extract_date, f.mtime, f.id FROM records r JOIN files f ON f.id=r.file_id
+                WHERE r.kind='home_med' AND r.pid IN ({ph})""", tuple(active)):
+        if re.fullmatch(r"(no|none|nil|na|nomedications?|nomeds|)\d*", norm(k)):
+            continue
+        key = (xd or "", mtime or 0, fid)
+        cur = snap.get(pid)
+        if cur is None or key > cur[0]:
+            snap[pid] = (key, [k])
+        elif key == cur[0]:
+            cur[1].append(k)
+    for pid, (_, ks) in snap.items():
+        meds_by[pid] = list(dict.fromkeys(ks))
     out = []
     for pid, srows in rows_by.items():
         sess = build_sessions(srows)
@@ -2274,7 +2288,7 @@ def chart(con, pid):
             "profile_all": profile_all, "master": master, "events": events, "lab_requests": requests,
             "sessions": sessions, "labs": labs, "targets": LAB_TARGETS,
             # per-patient HDF / BP panels (not gated - every clinic sees its own patients' analytics)
-            "hdf": {**analytics.patient_hdf(sessions),
+            "hdf": {**analytics.patient_hdf(sessions), "months": analytics.patient_hdf_months(sessions),
                     "mismatch": analytics.modality_mismatch(name, db_mod, sessions)},
             "bp": analytics.patient_bp(sessions, [i.get("med") for i in hm["items"]]),
             "home_meds": hm, "hd_meds": snapshot("hd_med"),
