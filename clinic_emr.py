@@ -325,7 +325,11 @@ class Handler(BaseHTTPRequestHandler):
                 App._an = E.clinic_analytics(App.db())
                 App._an_ver = ver
             fn = A.clinic_hdf if u.path.endswith("hdf") else A.clinic_bp
-            return self.send(200, fn(App._an))
+            months = A.clinic_months(App._an)                 # Swidi-active patients only, one month at a time
+            month = (q.get("month") or [""])[0]
+            if month not in months:
+                month = months[0] if months else ""
+            return self.send(200, {**fn(A.for_month(App._an, month)), "month": month, "months": months})
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())

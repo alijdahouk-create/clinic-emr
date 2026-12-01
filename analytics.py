@@ -307,6 +307,21 @@ def modality_mismatch(name, db_mod, sessions, pid=None):
     return None
 
 
+def clinic_months(patients):
+    """Months (YYYY-MM) that have at least one session, newest first."""
+    return sorted({str(s.get("date") or "")[:7] for p in patients for s in p["sessions"] if s.get("date")}, reverse=True)
+
+
+def for_month(patients, month):
+    """The same patients with only that month's sessions; patients with none that month drop out."""
+    out = []
+    for p in patients:
+        ss = [s for s in p["sessions"] if str(s.get("date") or "").startswith(month)]
+        if ss:
+            out.append({**p, "sessions": ss})
+    return out
+
+
 def clinic_hdf(patients):
     """House-wide HDF quality. `patients` = [{pid, name, db_mod, sessions(with .m)}].
 

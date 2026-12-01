@@ -2035,26 +2035,32 @@ def build_sessions(sess_rows):
 
 
 def clinic_analytics(con):
-    """Every treatment-log patient with their deduped, metric-tagged sessions - input for the house-wide
-    HDF / BP rollups. These are the clinic's own patients (anyone who appears in the treatment log)."""
+    """The clinic's ACTIVE patients (Status = Active in the Swidi DB master list - owner rule) with their
+    deduped, metric-tagged sessions - input for the house-wide HDF / BP rollups (filtered per month by
+    the caller). No master list -> nobody is known to be active -> empty."""
     load_canon(con)
-    rows_by, meds_by = {}, {}
-    for pid, d, k, data, fid, path, xd, mtime in con.execute(
-            """SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
-               FROM records r JOIN files f ON f.id=r.file_id WHERE r.kind='session'"""):
-        rows_by.setdefault(pid, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
-    for pid, k in con.execute("SELECT DISTINCT pid, k FROM records WHERE kind='home_med'"):
-        meds_by.setdefault(pid, []).append(k)
-    # lean name + Swidi-DB modality lookup (the full patient_list() scan is far too slow on a large DB)
-    names, dbmod = {}, {}
-    for pid, data in con.execute("SELECT pid, min(data) FROM records WHERE kind='ident' AND k='full_name' GROUP BY pid"):
-        names[pid] = json.loads(data)["v"]
+    names, dbmod, active = {}, {}, set()
     mfid, _ = master_file(con)
     if mfid:
         for pid, data in con.execute("SELECT pid, data FROM records WHERE file_id=? AND kind='master'", (mfid,)):
             r = json.loads(data)
-            names[pid] = r.get("Name_(N7)") or names.get(pid)
+            if not str(r.get("Status") or "").strip().lower().startswith("active"):
+                continue
+            active.add(pid)
+            names[pid] = r.get("Name_(N7)")
             dbmod[pid] = r.get("HDF")
+    if not active:
+        return []
+    ph = ",".join("?" * len(active))
+    for pid, data in con.execute(f"SELECT pid, min(data) FROM records WHERE kind='ident' AND k='full_name' AND pid IN ({ph}) GROUP BY pid", tuple(active)):
+        names[pid] = names.get(pid) or json.loads(data)["v"]
+    rows_by, meds_by = {}, {}
+    for pid, d, k, data, fid, path, xd, mtime in con.execute(
+            f"""SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
+               FROM records r JOIN files f ON f.id=r.file_id WHERE r.kind='session' AND r.pid IN ({ph})""", tuple(active)):
+        rows_by.setdefault(pid, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
+    for pid, k in con.execute(f"SELECT DISTINCT pid, k FROM records WHERE kind='home_med' AND pid IN ({ph})", tuple(active)):
+        meds_by.setdefault(pid, []).append(k)
     out = []
     for pid, srows in rows_by.items():
         sess = build_sessions(srows)

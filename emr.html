@@ -313,11 +313,17 @@ document.addEventListener("keydown", async e => {
     render();
   }
 });
+// clean monochrome line icons (follow the tab's text colour) for the house-wide analytics tabs
+const _ico = p => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:3px">${p}</svg>`;
+const ICON = {
+  hdf: _ico(`<path d="M2 13.5h12"/><rect x="3" y="8" width="2.4" height="5.5"/><rect x="6.8" y="5" width="2.4" height="8.5"/><rect x="10.6" y="2.5" width="2.4" height="11"/>`),  // bar chart
+  bp:  _ico(`<path d="M1.5 8.5h3l1.5-4 3 8 1.8-5.5 1 1.5h2.7"/>`),  // pulse line
+};
 function renderTabs(){
   const t = [`<button class="wtab ${S.cur==="census"?"on":""}" data-t="census">☰ Census <span class="small muted">${S.patients.filter(p => p.core).length}</span></button>`,
     ...(alborgShown() ? [`<button class="wtab ${S.cur==="alborg"?"on":""}" data-t="alborg">🧪 Al Borg labs</button>`] : []),
-    ...(S.analytics ? [`<button class="wtab ${S.cur==="hdf_all"?"on":""}" data-t="hdf_all">💧 HDF quality</button>`,
-                       `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">🩸 BP / MAP</button>`] : []),
+    ...(S.analytics ? [`<button class="wtab ${S.cur==="hdf_all"?"on":""}" data-t="hdf_all">${ICON.hdf} HDF quality</button>`,
+                       `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">${ICON.bp} BP / MAP</button>`] : []),
     `<button class="wtab ${S.cur==="wecare"?"on":""}" data-t="wecare">🩺 WeCare</button>`];
   for(const pid of S.tabs){ const c = S.charts[pid]; const p = S.patients.find(p => p.pid===pid);
     t.push(`<button class="wtab ${S.cur===pid?"on":""}" data-t="${pid}">${esc((c && c.name) || (p && p.name) || pid)} <span class="x" data-x="${pid}">✕</span></button>`); }
@@ -1593,18 +1599,27 @@ function showBlocked(msg){  // switched off by the author (kill switch): only hi
 }
 /* ---------- clinic-wide HDF / BP (owner only; gated server-side) ---------- */
 function renderClinic(kind){
-  S.an = S.an || {};
-  const c = S.an[kind];
+  S.an = S.an || {}; S.anMonth = S.anMonth || {};
+  const m = S.anMonth[kind] || "", key = kind + "|" + m;
+  const c = S.an[key];
   if(c && c.ver === S.version){ return drawClinic(kind, c.data); }
-  $("#main").innerHTML = `<div class="empty">Loading clinic-wide ${kind==="hdf"?"HDF quality":"BP / MAP"}… (first open can take a few seconds)</div>`;
-  api("/api/analytics/" + kind).then(d => { S.an[kind] = {ver:S.version, data:d}; if(S.cur===kind+"_all") drawClinic(kind, d); })
+  $("#main").innerHTML = `<div class="empty">Loading clinic-wide ${kind==="hdf"?"HDF quality":"BP / MAP"}${m ? " for " + monthName(m) : ""}… (first open can take a few seconds)</div>`;
+  api("/api/analytics/" + kind + (m ? "?month=" + m : "")).then(d => {
+      S.an[kind + "|" + d.month] = S.an[key] = {ver:S.version, data:d};
+      if(S.cur===kind+"_all" && (S.anMonth[kind]||"") === m) drawClinic(kind, d); })
     .catch(e => { $("#main").innerHTML = `<div class="card" style="margin:14px"><div class="b">${esc(String(e))}</div></div>`; });
+}
+const monthName = m => { const [y, mo] = String(m).split("-"); return y && mo ? new Date(Date.UTC(+y, +mo - 1, 1)).toLocaleString("en-GB", {month:"long", year:"numeric", timeZone:"UTC"}) : m; };
+function monthPick(kind, d){
+  return `<label class="small muted" style="display:flex;align-items:center;gap:6px">Month <select class="anmonth" data-k="${kind}">${(d.months||[]).map(m =>
+    `<option value="${m}" ${m===d.month?"selected":""}>${monthName(m)}</option>`).join("")}</select></label>`;
 }
 const anpct = v => v==null ? "–" : v + "%";
 function clinicTile(lab, val, sub, cls){ return `<div class="antile ${cls||""}"><span>${lab}</span><b>${val}</b>${sub?`<i>${sub}</i>`:""}</div>`; }
 function drawClinic(kind, d){
   (kind==="hdf" ? drawClinicHdf : drawClinicBp)(d);
   const w = $("#main .clinicwrap"); if(w) w.onclick = e => { const tr = e.target.closest("[data-p]"); if(tr && tr.dataset.p) openChart(tr.dataset.p); };
+  const sel = $("#main .anmonth"); if(sel) sel.onchange = () => { S.anMonth[kind] = sel.value; renderClinic(kind); };
 }
 function drawClinicHdf(d){
   const h = d.dashboard, t = h.tiers, tp = h.tier_pct, n = h.hdf_sessions || 0;
@@ -1615,11 +1630,11 @@ function drawClinicHdf(d){
     <td class="num ${r.avg_uf_rate>13?'H':''}">${n1(r.avg_uf_rate)??''}</td><td class="num ${r.avg_idwg>4?'H':''}">${n1(r.avg_idwg)??''}</td><td class="num">${n1(r.avg_ektv)??''}</td></tr>`).join("");
   const mm = d.mismatch.map(r => `<tr class="click" data-p="${r.pid||''}"><td><b>${esc(r.patient)}</b></td><td>${esc(r.db)}</td><td>${esc(r.predominant)}</td><td class="num">${r.hdf}</td><td class="num">${r.hd}</td><td class="small">${esc(r.detail)}</td></tr>`).join("");
   $("#main").innerHTML = `<div class="clinicwrap census">
-    <div class="bar"><h2>HDF quality <span class="muted small">clinic-wide · ${h.patients} patients</span></h2><button class="btn" onclick="window.print()">Print</button>
+    <div class="bar"><h2>HDF quality <span class="muted small">${monthName(d.month)} · ${h.patients} active patients (Swidi DB)</span></h2>${monthPick("hdf", d)}<button class="btn" onclick="window.print()">Print</button>
       <span class="small muted">Owner view — not published to other clinics unless you switch it on for their PC.</span></div>
     <div class="antiles" style="margin:4px 0 12px">
       ${clinicTile("HDF patients", h.hdf_patients, `of ${h.patients}`)}
-      ${clinicTile("HDF sessions", n, "all patients")}
+      ${clinicTile("HDF sessions", n, monthName(d.month))}
       ${clinicTile("≥23 L (target)", anpct(tp.near!=null?Math.round((tp.near||0)+(tp.mid||0)+(tp.prem||0)):null), `premium ${anpct(tp.prem)}`, "ok")}
       ${clinicTile("Below 23 L", anpct(tp.below), `${t.below} session${t.below===1?'':'s'}`, t.below?"hi":"")}
       ${clinicTile("Worklist patients", h.worklist, "≥30% below target", h.worklist?"hi":"")}
@@ -1642,7 +1657,7 @@ function drawClinicBp(d){
     <td>${r.flag&&r.flag!=="OK"?`<span class="pill ${r.flag==="Pre & Post High"?'hi':'warn'}">${esc(r.flag)}</span>`:''}</td>
     <td>${r.driver&&r.driver!=="-"?`<span class="pill ${/Fluid/.test(r.driver)?'warn':/No AntiHTN/.test(r.driver)?'hi':''}">${esc(r.driver)}</span>`:''}</td></tr>`).join("");
   $("#main").innerHTML = `<div class="clinicwrap census">
-    <div class="bar"><h2>BP / MAP <span class="muted small">clinic-wide · ${d.totals.patients} patients</span></h2><button class="btn" onclick="window.print()">Print</button>
+    <div class="bar"><h2>BP / MAP <span class="muted small">${monthName(d.month)} · ${d.totals.patients} active patients (Swidi DB)</span></h2>${monthPick("bp", d)}<button class="btn" onclick="window.print()">Print</button>
       <span class="small muted">Owner view — antihypertensives are a text match, not a verified formulary. Not published to other clinics unless you switch it on.</span></div>
     <div class="antiles" style="margin:4px 0 12px">
       ${clinicTile("Patients", d.totals.patients, "")}
