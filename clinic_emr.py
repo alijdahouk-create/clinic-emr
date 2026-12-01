@@ -52,6 +52,14 @@ def alborg_authorized():
     return (not VIEWER) and (bool(control.alborg_key()) or license.allowed(E.load_settings()))
 
 
+def analytics_authorized():
+    """True when this PC may see the house-wide HDF / BP analytics tabs: the owner's own copy, or a PC the
+    author switched on from the Control panel. The per-patient HDF / BP panels are not gated - everyone gets
+    those; only the clinic-wide holistic views need this."""
+    import control, license
+    return (not VIEWER) and (control.analytics_on() or license.allowed(E.load_settings()))
+
+
 def load_alborg():
     """Al Borg: the source copy on the owner's PC, or else the encrypted add-on inside the signed package, unlocked
     with the key the author's Control panel sealed to this PC (or a pasted code). False when not available here."""
@@ -306,7 +314,18 @@ class Handler(BaseHTTPRequestHandler):
             if not hasattr(App, "about"):
                 App.about = release_check.check()
             import updater
-            return self.send(200, {**App.about, "update": {**updater.state, "auto": True}})
+            return self.send(200, {**App.about, "update": {**updater.state, "auto": True},
+                                   "analytics": analytics_authorized()})
+        if u.path in ("/api/analytics/hdf", "/api/analytics/bp"):
+            if not analytics_authorized():
+                return self.send(403, {"error": "The clinic-wide analytics are not enabled on this PC"})
+            import analytics as A
+            ver = App.view_version()
+            if getattr(App, "_an_ver", None) != ver:       # recompute only when the data changed
+                App._an = E.clinic_analytics(App.db())
+                App._an_ver = ver
+            fn = A.clinic_hdf if u.path.endswith("hdf") else A.clinic_bp
+            return self.send(200, fn(App._an))
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())

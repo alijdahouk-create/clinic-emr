@@ -72,6 +72,14 @@ def alborg_key():
         return ""
 
 
+def analytics_on():
+    """True when the author switched the clinic-wide HDF / BP analytics tabs on for THIS PC."""
+    if not installed():
+        return False
+    n = _saved().get("notice") or {}
+    return bool(n.get("analytics_all")) or E.install_id() in set(n.get("analytics") or [])
+
+
 def check():
     """Read the latest notice. Returns True when this copy's on/off state changed."""
     state["checked"] = time.time()
@@ -97,14 +105,14 @@ def check():
     if (notice.get("issued") or "") <= ((_saved().get("notice") or {}).get("issued") or ""):
         state["result"] = "no new notice"
         return False
-    before, before_ab = blocked(), alborg_key()
+    before, before_ab, before_an = blocked(), alborg_key(), analytics_on()
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump({"notice": notice, "saved": time.strftime("%Y-%m-%d %H:%M")}, f, indent=1)
-    after, after_ab = blocked(), alborg_key()
+    after, after_ab, after_an = blocked(), alborg_key(), analytics_on()
     if before_ab and not after_ab:  # Al Borg switched off: remove the unlocked add-on from this PC
         import shutil
         shutil.rmtree(os.path.join(E.DATA_DIR, "alborg_addon"), ignore_errors=True)
-    changed = bool(before) != bool(after) or bool(before_ab) != bool(after_ab)
+    changed = bool(before) != bool(after) or bool(before_ab) != bool(after_ab) or before_an != after_an
     state["result"] = ("switched OFF by the author" if after else
                        ("Al Borg switched " + ("on" if after_ab else "off") if bool(before_ab) != bool(after_ab) else "on"))
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "control:", state["result"], flush=True)

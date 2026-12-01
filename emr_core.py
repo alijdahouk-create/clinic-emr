@@ -11,6 +11,8 @@ files are read again on each pass; a file that is deleted or moved drops out on 
 """
 import csv, datetime as dt, hashlib, io, json, math, os, re, sqlite3, threading, time, traceback, warnings
 
+import analytics
+
 warnings.filterwarnings("ignore")
 
 # NOT under AppData: Windows redirects AppData writes of programs started from packaged apps (e.g. the Claude
@@ -1993,6 +1995,77 @@ def _rows(con, pid):
     return con.execute(q, (pid,)).fetchall()
 
 
+def build_sessions(sess_rows):
+    """One clean session per treatment day, newest-extract wins, each tagged with analytics.metrics().
+
+    sess_rows: list of (date, k, rec, fid, path, extract_date, mtime) - the stored 'session' records for
+    one patient. This is the same dedup chart() has always done, pulled out so the clinic-wide analytics
+    roll up off exactly the same sessions a patient's own flow sheet shows.
+    """
+    def src(r):
+        return {"file": os.path.basename(r[4]), "fid": r[3], "asof": r[5]}
+
+    best = {}  # same item across extracts -> keep the newest copy (latest_unique, keyed on date+start)
+    for r in sess_rows:
+        kk = (r[0], to_dt(r[2].get("start")) if r[2].get("start") else None)
+        if kk not in best or (r[5], r[6]) > (best[kk][5], best[kk][6]):
+            best[kk] = r
+    days = {}
+    for r in best.values():
+        days.setdefault(r[0], []).append(r)
+    sess = []
+    for d, rs in days.items():
+        rank = min(session_rank(r[4]) for r in rs)         # N7 treatment log wins over hand-made sheets
+        rs = [r for r in rs if session_rank(r[4]) == rank]
+        timed = [r for r in rs if r[2].get("start")]
+        if rank > 0 or len(timed) <= 1:                     # not the log, or one start: one session that day
+            rs = [max(timed or rs, key=lambda r: (r[5], r[6]))]
+        else:                                               # genuinely different sessions the same day stay apart
+            groups = []
+            for r in sorted(timed, key=lambda r: (r[5], r[6]), reverse=True):
+                g = next((g for g in groups if same_session(g[0], r)), None)
+                (g.append(r) if g else groups.append([r]))
+            rs = [g[0] for g in groups]
+        sess += rs
+    out = sorted(({"date": r[0], **r[2], "start": to_dt(r[2]["start"]) if r[2].get("start") else None, **src(r)}
+                  for r in sess), key=lambda s: (s["date"], s.get("start") or ""), reverse=True)
+    for s in out:
+        s["m"] = analytics.metrics(s)
+    return out
+
+
+def clinic_analytics(con):
+    """Every treatment-log patient with their deduped, metric-tagged sessions - input for the house-wide
+    HDF / BP rollups. These are the clinic's own patients (anyone who appears in the treatment log)."""
+    load_canon(con)
+    rows_by, meds_by = {}, {}
+    for pid, d, k, data, fid, path, xd, mtime in con.execute(
+            """SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
+               FROM records r JOIN files f ON f.id=r.file_id WHERE r.kind='session'"""):
+        rows_by.setdefault(pid, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
+    for pid, k in con.execute("SELECT DISTINCT pid, k FROM records WHERE kind='home_med'"):
+        meds_by.setdefault(pid, []).append(k)
+    # lean name + Swidi-DB modality lookup (the full patient_list() scan is far too slow on a large DB)
+    names, dbmod = {}, {}
+    for pid, data in con.execute("SELECT pid, min(data) FROM records WHERE kind='ident' AND k='full_name' GROUP BY pid"):
+        names[pid] = json.loads(data)["v"]
+    mfid, _ = master_file(con)
+    if mfid:
+        for pid, data in con.execute("SELECT pid, data FROM records WHERE file_id=? AND kind='master'", (mfid,)):
+            r = json.loads(data)
+            names[pid] = r.get("Name_(N7)") or names.get(pid)
+            dbmod[pid] = r.get("HDF")
+    out = []
+    for pid, srows in rows_by.items():
+        sess = build_sessions(srows)
+        if not sess:
+            continue
+        out.append({"pid": pid, "name": names.get(pid) or pid, "db_mod": dbmod.get(pid),
+                    "sessions": sess, "med_names": meds_by.get(pid, [])})
+    out.sort(key=lambda p: str(p["name"]).lower())
+    return out
+
+
 def chart(con, pid):
     load_canon(con)
     rows = _rows(con, pid)
@@ -2029,31 +2102,9 @@ def chart(con, pid):
         if r[1] in ("Gender", "Date of birth", "Blood group", "Rh", "Cause of ESRD", "Started HD", "Present since"):
             profile_all.setdefault(r[1], []).append({"v": r[2]["v"], "file": os.path.basename(r[4]), "asof": r[5], "path": r[4]})
 
-    # one session per day: the N7 treatment log wins over hand-made sheets (which can have shifted columns);
-    # two sessions on one day only when the treatment log itself has two start times
-    sess = latest_unique("session", key=lambda r: (r[0], to_dt(r[2].get("start")) if r[2].get("start") else None))
-    days = {}
-    for r in sess:
-        days.setdefault(r[0], []).append(r)
-    sess = []
-    for d, rs in days.items():
-        best = min(session_rank(r[4]) for r in rs)
-        rs = [r for r in rs if session_rank(r[4]) == best]
-        timed_rs = [r for r in rs if r[2].get("start")]
-        if best > 0 or len(timed_rs) <= 1:  # not from the treatment log, or only one start: one session that day
-            rs = [max(timed_rs or rs, key=lambda r: (r[5], r[6]))]
-        else:  # the same session in several extracts is merged; only genuinely different sessions stay apart
-            groups = []
-            for r in sorted(timed_rs, key=lambda r: (r[5], r[6]), reverse=True):  # newest copy first
-                g = next((g for g in groups if same_session(g[0], r)), None)
-                if g:
-                    g.append(r)
-                else:
-                    groups.append([r])
-            rs = [g[0] for g in groups]
-        sess += rs
-    sessions = sorted(({"date": r[0], **r[2], "start": to_dt(r[2]["start"]) if r[2].get("start") else None, **src(r)} for r in sess),
-                      key=lambda s: (s["date"], s.get("start") or ""), reverse=True)
+    # one session per day: the N7 treatment log wins over hand-made sheets; two sessions on one day only
+    # when the treatment log itself has two start times. Shared with the clinic-wide analytics.
+    sessions = build_sessions(by.get("session", []))
     labs = merge_labs(by.get("lab", []), src)
     requests = sorted(({**r[2], **src(r)} for r in latest_unique("lab_request")),
                       key=lambda x: x.get("due") or x.get("requested") or "", reverse=True)
@@ -2195,12 +2246,46 @@ def chart(con, pid):
 
     for d in keep:
         d["path"] = os.path.join(d["folder"], d["name"])
+    hm = snapshot("home_med")
+    db_mod = master["row"].get("HDF") if master else None  # Swidi-DB declared modality, for the discrepancy check
     return {"pid": pid, "name": name, "ident": ident, "profile": p, "comorb": prof.get("comorb", {}),
             "profile_all": profile_all, "master": master, "events": events, "lab_requests": requests,
             "sessions": sessions, "labs": labs, "targets": LAB_TARGETS,
-            "home_meds": snapshot("home_med"), "hd_meds": snapshot("hd_med"),
+            # per-patient HDF / BP panels (not gated - every clinic sees its own patients' analytics)
+            "hdf": {**analytics.patient_hdf(sessions),
+                    "mismatch": analytics.modality_mismatch(name, db_mod, sessions)},
+            "bp": analytics.patient_bp(sessions, [i.get("med") for i in hm["items"]]),
+            "home_meds": hm, "hd_meds": snapshot("hd_med"),
             "exclusions": excl, "notes": notes, "vaccines": vacc, "serology": sero, "hosp": hosp,
-            "access_grade": acc_g, "access_machine": acc_m, "extra": extra, "docs": keep}
+            "access_grade": acc_g, "access_machine": acc_m, "current_access": current_access(acc_g, acc_m),
+            "extra": extra, "docs": keep}
+
+
+# The patient's current vascular access comes ONLY from the fixed N7 extracts, never from the Swidi DB
+# (its current_Access / Access Side are hand-kept and go stale, e.g. still "Tunneled catheter" after the AVF is in use).
+#   1st: N7 "Access Grading" report - recognised by its columns (Tx Date, Name, Access, Class, ..., Score, Sign),
+#        whatever the file is called; one row per graded session.
+#   2nd: N7 "Vascular Access On Machine" report - column "Access Type".
+# The newest dated row wins; ties go to Access Grading.
+_ACC_BLANK = re.compile(r"^(n/?a|none|-|0|#n/a|not applicable)?$", re.I)
+
+
+def current_access(acc_g, acc_m):
+    def pick(all_, names):
+        for k, v in (all_ or {}).items():
+            if str(k).strip().lower() in names and v is not None and not _ACC_BLANK.match(str(v).strip()):
+                return str(v).strip()
+        return None
+    best = None
+    for rank, (rows, names, label) in enumerate(((acc_g, {"access"}, "N7 Access Grading"),
+                                                 (acc_m, {"access type", "accesstype", "access"}, "N7 Access on Machine"))):
+        for r in rows:  # already newest first
+            v = pick(r.get("all"), names)
+            if v:
+                if best is None or (r.get("date") or "") > (best["date"] or ""):
+                    best = {"text": v, "date": r.get("date"), "src": label, "file": r.get("file"), "fid": r.get("fid")}
+                break
+    return best
 
 
 def patient_list(con):
