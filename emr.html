@@ -1773,7 +1773,7 @@ function drawScorecard(d){
       ${clinicTile("Labs in lab week", d.in_lab_week ?? "–", d.lab_week ? fmtD(d.lab_week[0]) + " – " + fmtD(d.lab_week[1]) : "")}
       ${clinicTile("> 90 days, no lab-week labs", nl.length, "not counted", nl.length ? "warn" : "")}
     </div>
-    <div class="card scroll" style="margin-bottom:12px"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right (sc = score card)" : " · loading previous months…"}</span></h3>
+    <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:auto"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right (sc = score card)" : " · loading previous months…"}</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>Calculated</th><th>Score card</th><th>Δ pts</th><th>Needed to target</th><th>Missing</th><th>Excluded</th>
         ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
     <div id="scdetail"></div>
@@ -1794,15 +1794,18 @@ function drawScDetail(d, quiet){
   const rows = k.emr.rows.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num">${r.days}</td><td>${esc(r.mode || "")}</td>
     <td class="num">${esc(r.v == null ? "" : String(r.v))}</td><td><span class="pill ${(st[r.state] || [""])[0]}">${(st[r.state] || [0, r.state])[1]}</span></td></tr>`).join("");
   const rp = k.repeat;
-  const rep = rp ? `<div class="card scroll" style="margin-bottom:12px;border-left:4px solid var(--warn)"><h3>Repeat candidates <span class="muted">${rp.needed} more patient${rp.needed === 1 ? "" : "s"} in target needed · out of target and not excluded · ranked by how often a repeat brought them into range in the last 12 months</span></h3>
+  const rep = rp ? `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--warn);flex:none;overflow:auto"><h3>Repeat candidates <span class="muted">${rp.needed} more patient${rp.needed === 1 ? "" : "s"} in target needed · out of target and not excluded · ranked by how often a repeat brought them into range in the last 12 months</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Value now</th><th>Distance from range</th><th>Past repeats</th><th>Came into range</th><th>Success rate</th><th class="l">Likely</th></tr></thead><tbody>
       ${rp.candidates.map(c => `<tr class="click" data-p="${c.pid}"><td><b>${esc(c.name)}</b></td><td class="num">${c.v ?? ""}</td><td class="num">${c.gap == null ? "" : c.gap}</td>
         <td class="num">${c.repeats}</td><td class="num">${c.in_after}</td><td class="num" data-v="${c.rate ?? ""}">${c.rate == null ? '<span class="muted">no history</span>' : Math.round(c.rate * 100) + "%"}</td>
         <td>${c.likely ? '<span class="pill ok">likely</span>' : ""}</td></tr>`).join("")}</tbody></table>
       <div class="small muted" style="padding:6px 10px">Distance = how far outside the range, as a share of the range's width (0 = at the edge). Past repeats = months where a first out-of-range result was repeated the same month. A repeat drawn after the lab week (same month) replaces the lab-week result.</div></div>` : "";
-  $("#scdetail").innerHTML = rep + `<div class="card scroll"><h3>${esc(k.std)} · ${esc(k.name)} <span class="muted">${monthName(d.month)} · ${k.emr.in}/${k.emr.n} in target · click a patient to open the chart</span></h3>
+  const back = `<button class="btn" data-scback="1" style="margin-bottom:10px">← All KPIs</button>`;
+  $("#scdetail").innerHTML = back + rep + `<div class="card" style="flex:none;overflow:auto"><h3>${esc(k.std)} · ${esc(k.name)} <span class="muted">${monthName(d.month)} · ${k.emr.in}/${k.emr.n} in target · click a patient to open the chart</span></h3>
     <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Days in clinic</th><th class="l">Mode</th><th>Value</th><th class="l">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  $("#scdetail").onclick = e => { if(e.target.closest("thead")) return; const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
+  $("#scdetail").onclick = e => { if(e.target.closest("thead")) return;
+    if(e.target.closest("[data-scback]")){ S.scKpi = null; $("#scdetail").innerHTML = ""; $("#sckpis").scrollIntoView({behavior:"smooth", block:"start"}); return; }
+    const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
   if(!quiet) $("#scdetail").scrollIntoView({behavior:"smooth", block:"start"});
 }
 function render(quiet){
