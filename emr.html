@@ -111,6 +111,10 @@ table.g:not(.kpitable):not(.medtbl) tbody tr:nth-child(even) td{background:var(-
 table.g tbody tr.click:hover td{background:var(--accent-soft)}
 table.g.lined th{text-align:center;white-space:normal;line-height:1.25}
 table.g.lined th.l{text-align:left}
+table.sortable thead th{cursor:pointer;user-select:none}
+table.sortable thead th:hover{color:var(--accent)}
+table.sortable thead th[data-dir]::after{content:" ▼";font-size:10px}
+table.sortable thead th[data-dir="1"]::after{content:" ▲"}
 .H{color:var(--hi);font-weight:600}.L{color:var(--lo);font-weight:600}
 .pill{display:inline-block;padding:0 7px;border-radius:9px;font-size:11px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
 .pill.hi{background:var(--hi-bg);color:var(--hi);border-color:transparent}.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
@@ -498,10 +502,39 @@ function lineChart(series, {band=null, h=170, fmt=v=>v}={}){
 const legend = items => `<div class="chlegend">${items.map(([c,l,d]) => `<span><i style="background:${c};${d?"opacity:.6":""}"></i>${l}</span>`).join("")}</div>`;
 
 /* ---------- generic table ---------- */
+// click any heading of a .sortable table to sort by that column (again = reverse). Numbers, %, dd/mm/yyyy dates
+// and month names sort by value; empty cells always go last. A cell may carry data-v with its sort value.
+function sortKey(td){
+  if(!td) return null;
+  if(td.dataset.v != null){ const v = td.dataset.v; if(v === "") return null; if(/^\d{4}-\d{2}(-\d{2})?$/.test(v)) return +v.replace(/-/g, ""); return isNaN(+v) ? v.toLowerCase() : +v; }
+  const t = td.textContent.trim(); if(!t) return null;
+  let m = t.match(/^(\d{2})\/(\d{2})\/(\d{4})/); if(m) return +(m[3] + m[2] + m[1]);
+  m = t.match(/^(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})$/);
+  if(m) return +m[2] * 100 + MONTHS_LONG.indexOf(m[1]) + 1;
+  m = t.match(/^-?\d+(\.\d+)?/); if(m) return +m[0];
+  return t.toLowerCase();
+}
+const MONTHS_LONG = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+document.addEventListener("change", e => { const sel = e.target.closest("select.bpmon"); if(!sel) return;
+  S.bpMon = S.bpMon || {}; S.bpMon[sel.dataset.pid] = sel.value; renderChart(sel.dataset.pid); });
+document.addEventListener("click", e => {
+  const th = e.target.closest("table.sortable thead th"); if(!th || e.target.closest("[data-sort]")) return;
+  const tbl = th.closest("table"), tb = tbl.tBodies[0]; if(!tb) return;
+  const col = [...th.parentNode.children].indexOf(th);
+  const dir = th.dataset.dir === "-1" ? 1 : -1;               // first click: numbers/dates high -> low, text A -> Z
+  tbl.querySelectorAll("thead th[data-dir]").forEach(x => x.removeAttribute("data-dir"));
+  th.dataset.dir = String(dir);
+  const rows = [...tb.rows].filter(r => r.cells.length > col && !r.classList.contains("mhrow"));
+  rows.sort((a, b) => { const x = sortKey(a.cells[col]), y = sortKey(b.cells[col]);
+    if(x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+    if(typeof x === "number" && typeof y === "number") return (x - y) * -dir * -1;
+    return String(x).localeCompare(String(y)) * -dir; });
+  rows.forEach(r => tb.appendChild(r));
+});
 function table(rows, cols, opts={}){
   if(!rows.length) return `<div class="empty">${opts.empty || "Nothing found in the extracts yet."}</div>`;
   cols = cols || [...new Set(rows.flatMap(r => Object.keys(r)))].map(k => [k, k]);
-  return `<table class="g"><thead><tr>${cols.map(c => `<th class="${/\bnum\b/.test(c[3]||"") ? "num" : ""}">${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i) =>
+  return `<table class="g sortable"><thead><tr>${cols.map(c => `<th class="${/\bnum\b/.test(c[3]||"") ? "num" : ""}">${esc(c[1])}</th>`).join("")}</tr></thead><tbody>${rows.map((r,i) =>
     `<tr ${opts.click?`class="click" data-i="${i}"`:""}>${cols.map(c => { const v = typeof c[2]==="function" ? c[2](r) : esc(n1(r[c[0]]));
       return `<td class="${c[3]||""}">${v}</td>`; }).join("")}</tr>`).join("")}</tbody></table>`;
 }
@@ -1061,7 +1094,7 @@ const VIEWS = {
     // one row per month = the workbook's HDF_Per_Patient sheet (which is a monthly report)
     const mm = h.mismatch, pct = v => v==null ? "" : v + "%", v1 = v => n1(v) ?? "";
     const rows = (h.months || []).filter(r => r.hdf).map(r => `<tr>
-      <td><b>${esc(monthName(r.month))}</b></td><td class="num">${r.total}</td><td class="num">${r.hdf}</td>
+      <td data-v="${r.month}"><b>${esc(monthName(r.month))}</b></td><td class="num">${r.total}</td><td class="num">${r.hdf}</td>
       <td class="num"><b>${v1(r.avg_tcv)}</b></td><td class="num">${v1(r.min_tcv)}</td><td class="num">${v1(r.max_tcv)}</td>
       <td class="num">${pct(r.pct_target)}</td><td class="num">${pct(r.pct_premium)}</td><td class="num">${pct(r.pct_below)}</td>
       <td class="num">${r.below}</td><td class="num">${r.near}</td><td class="num">${r.mid}</td><td class="num">${r.prem}</td>
@@ -1070,14 +1103,27 @@ const VIEWS = {
       <td class="num">${v1(r.avg_sub)}</td><td class="num">${v1(r.avg_uf_vol)}</td><td class="small">${esc(r.cause || "")}</td></tr>`).join("");
     return `${mm?`<div class="card" style="border-left:4px solid var(--hi);margin-bottom:10px"><div class="b"><span class="pill hi">Modality discrepancy</span> ${esc(mm.detail)}.</div></div>`:""}
       <div class="card scroll"><h3>HDF quality by month <span class="muted">same columns as the HDF_Per_Patient sheet · convective volume = UF vol + substitution vol, HDF / HDF-OL sessions only</span></h3>
-      <table class="g lined"><thead><tr><th class="l">Month</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
+      <table class="g lined sortable"><thead><tr><th class="l">Month</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
         <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>
         <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
   },
-  bp(c){
-    const b = c.bp || {}, rows = b.sessions || [];
-    if(!rows.length) return `<div class="empty">No sessions with blood pressure recorded for this patient yet.</div>`;
+  bp(c, pid){
+    const b0 = c.bp || {}, all = b0.sessions || [];
+    if(!all.length) return `<div class="empty">No sessions with blood pressure recorded for this patient yet.</div>`;
+    // one month at a time (newest by default) or "all"; tiles, chart and table follow the choice
+    const months = [...new Set(all.map(r => String(r.date || "").slice(0, 7)).filter(m => m.length === 7))].sort().reverse();
+    S.bpMon = S.bpMon || {}; let mon = S.bpMon[pid] || months[0] || "all";
+    if(mon !== "all" && !months.includes(mon)) mon = months[0] || "all";
+    const rows = mon === "all" ? all : all.filter(r => String(r.date || "").startsWith(mon));
+    const tally = {}; rows.forEach(r => { if(r.driver && r.driver !== "-") tally[r.driver] = (tally[r.driver] || 0) + 1; });
+    const posts = rows.map(r => r.map_post).filter(v => v != null);
+    const b = {...b0, flagged: rows.filter(r => r.flag && r.flag !== "OK").length,
+      pre_high: rows.filter(r => /Pre/.test(r.flag || "")).length, post_high: rows.filter(r => /Post/.test(r.flag || "")).length,
+      avg_map_post: posts.length ? Math.round(10 * posts.reduce((a, v) => a + v, 0) / posts.length) / 10 : null,
+      driver: Object.keys(tally).sort((x, y) => tally[y] - tally[x])[0] || null};
+    const monSel = `<label class="small muted" style="display:inline-flex;align-items:center;gap:6px;margin-bottom:10px">Month <select class="bpmon" data-pid="${pid}">
+      ${months.map(m => `<option value="${m}" ${m===mon?"selected":""}>${monthName(m)}</option>`).join("")}<option value="all" ${mon==="all"?"selected":""}>All months (${all.length} sessions)</option></select></label>`;
     const mcls = f => f==="OK"?"ok":f==="Pre & Post High"?"hi":f?"warn":"";
     const tile = (lab, val, sub, cls) => `<div class="antile ${cls||""}"><span>${lab}</span><b>${val}</b>${sub?`<i>${sub}</i>`:""}</div>`;
     const dcls = d => /Fluid/.test(d||"")?"warn":/No AntiHTN/.test(d||"")?"hi":"";
@@ -1087,8 +1133,9 @@ const VIEWS = {
       ["idwg","IDWG %",r=>r.idwg==null?"":`<span class="${r.idwg>4?"H":""}">${n1(r.idwg)}</span>`,"num"],
       ["driver","Likely driver",r=>r.driver&&r.driver!=="-"?`<span class="pill ${dcls(r.driver)}">${esc(r.driver)}</span>`:""]];
     return `<div class="small muted" style="margin-bottom:10px">MAP = (Systolic + 2 × Diastolic) / 3, computed per session. Flag when Pre or Post MAP &gt; 105. Antihypertensives are a text-pattern match on the home-med list, <b>not</b> a verified formulary — have a pharmacist confirm before acting.</div>
+      ${monSel}
       <div class="antiles" style="margin-bottom:12px">
-        ${tile("Flagged sessions", b.flagged, `of ${rows.length}`, b.flagged?"warn":"ok")}
+        ${tile("Flagged sessions", b.flagged, `of ${rows.length}${mon==="all"?"":" · "+monthName(mon)}`, b.flagged?"warn":"ok")}
         ${tile("Pre-MAP > 105", b.pre_high, "", b.pre_high?"warn":"")}
         ${tile("Post-MAP > 105", b.post_high, "", b.post_high?"hi":"")}
         ${tile("Avg MAP post", n1(b.avg_map_post)??"–", "", b.avg_map_post>105?"hi":"")}
@@ -1098,7 +1145,7 @@ const VIEWS = {
         <div class="card"><h3>Antihypertensive medications <span class="muted">${(b.meds||[]).length}</span></h3><div class="b">${(b.meds||[]).length?b.meds.map(m=>`<div class="small" style="padding:2px 0">• ${esc(medLabel(m.name))} <span class="pill">${esc(m.class)}</span></div>`).join(""):`<span class="muted">None identified on the home-med list.</span>`}</div></div>
         <div class="card"><h3>Possible interactions <span class="muted">${(b.ddi||[]).length}</span></h3><div class="b">${(b.ddi||[]).length?b.ddi.map(d=>`<div class="small" style="padding:3px 0"><span class="pill warn">${esc((d.a||"").replace(/\s*\(.*/,""))} + ${esc((d.b||"").replace(/\s*\(.*/,""))}</span> ${esc(d.note)}</div>`).join(""):`<span class="muted">None flagged (text-match only — not a substitute for pharmacy review).</span>`}</div></div>
       </div>
-      <div class="card"><h3>MAP trend <span class="muted">last ${Math.min(rows.length,60)} sessions</span></h3>${lineChart([{data:rows.slice(0,60).filter(x=>x.map_pre!=null).map(x=>[x.date,x.map_pre]),color:"var(--chart1)"},{data:rows.slice(0,60).filter(x=>x.map_post!=null).map(x=>[x.date,x.map_post]),color:"var(--chart2)"}],{band:[0,105]})}${legend([["var(--chart1)","Pre MAP"],["var(--chart2)","Post MAP"]])}</div>
+      <div class="card"><h3>MAP trend <span class="muted">${mon==="all" ? `last ${Math.min(rows.length,60)} sessions` : monthName(mon) + " · " + rows.length + " sessions"}</span></h3>${lineChart([{data:rows.slice(0,60).filter(x=>x.map_pre!=null).map(x=>[x.date,x.map_pre]),color:"var(--chart1)"},{data:rows.slice(0,60).filter(x=>x.map_post!=null).map(x=>[x.date,x.map_post]),color:"var(--chart2)"}],{band:[0,105]})}${legend([["var(--chart1)","Pre MAP"],["var(--chart2)","Post MAP"]])}</div>
       <div class="card scroll" style="margin-top:12px">${table(rows, cols, {empty:"No BP sessions."})}</div>`;
   },
   labs(c, pid){
@@ -1620,8 +1667,6 @@ function clinicTile(lab, val, sub, cls){ return `<div class="antile ${cls||""}">
 function drawClinic(kind, d){
   (kind==="hdf" ? drawClinicHdf : drawClinicBp)(d);
   const w = $("#main .clinicwrap"); if(w) w.onclick = e => {
-    const th = e.target.closest("[data-sort]");
-    if(th){ const k = th.dataset.sort, cur = S.bpSort || {k:"flagged", dir:-1}; S.bpSort = {k, dir: cur.k===k ? -cur.dir : -1}; return drawClinic(kind, d); }
     const tr = e.target.closest("[data-p]"); if(tr && tr.dataset.p) openChart(tr.dataset.p); };
   const sel = $("#main .anmonth"); if(sel) sel.onchange = () => { S.anMonth[kind] = sel.value; renderClinic(kind); };
 }
@@ -1648,20 +1693,15 @@ function drawClinicHdf(d){
     <div class="card" style="margin-bottom:12px"><h3>Convective-volume distribution <span class="muted">${n} HDF sessions</span></h3>
       <div class="b distro">${bar.map(([lab,k,cl])=>`<div class="distrow"><span class="small">${lab}</span><div class="track"><div class="fill ${cl}" style="width:${n?Math.round(100*t[k]/n):0}%"></div></div><span class="small num">${t[k]} (${anpct(tp[k])})</span></div>`).join("")}</div></div>
     ${d.mismatch.length?`<div class="card" style="margin-bottom:12px;border-left:4px solid var(--hi)"><h3>Modality discrepancies <span class="muted">Swidi DB vs treatment log · ${d.mismatch.length}</span></h3>
-      <div class="scroll"><table class="g lined"><thead><tr><th class="l">Patient</th><th>DB says</th><th>Log shows</th><th>HDF</th><th>HD</th><th class="l">Detail</th></tr></thead><tbody>${mm}</tbody></table></div></div>`
+      <div class="scroll"><table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>DB says</th><th>Log shows</th><th>HDF</th><th>HD</th><th class="l">Detail</th></tr></thead><tbody>${mm}</tbody></table></div></div>`
       :`<div class="card" style="margin-bottom:12px"><div class="b"><span class="pill ok">No modality discrepancies</span> Every registered patient's DB modality matches their treatment log.</div></div>`}
-    <div class="card scroll" style="flex:1"><h3>Per patient <span class="muted">sorted by % below target · click a row to open the chart</span></h3>
-      <table class="g lined"><thead><tr><th class="l">Patient</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
+    <div class="card scroll" style="flex:1"><h3>Per patient <span class="muted">click any heading to sort · click a row to open the chart</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
         <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>
         <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead><tbody>${pr}</tbody></table></div></div>`;
 }
-// clinic BP table: click a number heading to sort by it (click again to flip high/low)
-const BP_SORT = [["flagged","Flagged sessions"],["pre_high","Pre-MAP >105 sessions"],["post_high","Post-MAP >105 sessions"],["avg_map_post","Avg post-MAP"]];
-function bpSortHead(k, label){ const s = S.bpSort || {k:"flagged", dir:-1};
-  return `<th data-sort="${k}" style="cursor:pointer" title="Sort by ${label}">${label}${s.k===k ? (s.dir<0 ? " ▼" : " ▲") : ""}</th>`; }
 function drawClinicBp(d){
-  const so = S.bpSort || {k:"flagged", dir:-1};
-  const list = [...d.summary].sort((a, b) => ((b[so.k] ?? -1) - (a[so.k] ?? -1)) * -so.dir || String(a.name).localeCompare(String(b.name)));
+  const list = [...d.summary].sort((a, b) => b.flagged - a.flagged || String(a.name).localeCompare(String(b.name)));
   const sm = list.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num ${r.flagged?'H':''}">${r.flagged}</td>
     <td class="num ${r.pre_high?'H':''}">${r.pre_high}</td><td class="num ${r.post_high?'H':''}">${r.post_high}</td>
     <td class="num">${r.avg_map_post==null?'':r.avg_map_post>105?`<span class="pill hi" title="Average post-dialysis MAP above 105">${n1(r.avg_map_post)} ▲ high</span>`:n1(r.avg_map_post)}</td>
@@ -1678,10 +1718,10 @@ function drawClinicBp(d){
       ${clinicTile("Patients", d.totals.patients, "")}
       ${clinicTile("Post-MAP > 105", d.totals.flagged_sessions, "flagged sessions", d.totals.flagged_sessions?"hi":"ok")}
     </div>
-    <div class="card scroll" style="margin-bottom:12px"><h3>Per patient <span class="muted">click a number heading to sort · click a patient to open</span></h3>
-      <table class="g lined"><thead><tr><th class="l">Patient</th>${BP_SORT.map(([k, l]) => bpSortHead(k, l)).join("")}<th class="l">Main driver</th><th class="l" style="min-width:300px">Antihypertensives on current home meds</th><th>DDI</th></tr></thead><tbody>${sm}</tbody></table></div>
+    <div class="card scroll" style="margin-bottom:12px"><h3>Per patient <span class="muted">click any heading to sort · click a patient to open</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Flagged sessions</th><th>Pre-MAP &gt;105 sessions</th><th>Post-MAP &gt;105 sessions</th><th>Avg post-MAP</th><th class="l">Main driver</th><th class="l" style="min-width:300px">Antihypertensives on current home meds</th><th>DDI</th></tr></thead><tbody>${sm}</tbody></table></div>
     <div class="card scroll" style="flex:1"><h3>High Post-MAP worklist <span class="muted">Post-MAP &gt; 105 · ${d.worklist.length} sessions</span></h3>
-      <table class="g lined"><thead><tr><th class="l">Date</th><th class="l">Patient</th><th>MAP pre</th><th>MAP post</th><th class="l">Flag</th><th class="l">Likely driver</th></tr></thead><tbody>${wl}</tbody></table></div></div>`;
+      <table class="g lined sortable"><thead><tr><th class="l">Date</th><th class="l">Patient</th><th>MAP pre</th><th>MAP post</th><th class="l">Flag</th><th class="l">Likely driver</th></tr></thead><tbody>${wl}</tbody></table></div></div>`;
 }
 function render(quiet){
   if(S.blocked) return showBlocked(S.blocked);
