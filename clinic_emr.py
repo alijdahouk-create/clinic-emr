@@ -124,6 +124,8 @@ class App:
     plist = (None, [])  # (version, list)
     _an_lock = threading.Lock()  # clinic-wide HDF/BP: per-month cache {month: patients}, rebuilt when data changes
     _an, _an_ver, _an_months = {}, None, None
+    _sc_lock = threading.Lock()  # clinic score card: {month: result}, rebuilt when data changes
+    _sc, _sc_ver, _sc_months = {}, None, None
     plock = threading.Lock()
 
     @classmethod
@@ -318,6 +320,30 @@ class Handler(BaseHTTPRequestHandler):
             import updater
             return self.send(200, {**App.about, "update": {**updater.state, "auto": True},
                                    "analytics": analytics_authorized()})
+        if u.path in ("/api/scorecard", "/api/scorecard/trend"):  # monthly MOH / DSQI / Interstellar KPIs (gated)
+            if not analytics_authorized():
+                return self.send(403, {"error": "The clinic score card is not enabled on this PC"})
+            import scorecard as SC
+            with App._sc_lock:
+                ver = App.view_version()
+                if App._sc_ver != ver:
+                    App._sc, App._sc_ver, App._sc_months = {}, ver, None
+                if App._sc_months is None:
+                    App._sc_months = SC.months(App.db(), 12)
+                months = App._sc_months
+                if u.path.endswith("trend"):  # summaries of the last N months (each month computed once)
+                    n = min(12, int((q.get("n") or ["6"])[0]))
+                    for m in months[:n]:
+                        if m not in App._sc:
+                            App._sc[m] = SC.compute(App.db(), m)
+                    return self.send(200, {"months": [SC.summary(App._sc[m]) for m in months[:n]]})
+                month = (q.get("month") or [""])[0]
+                if month not in months:
+                    month = months[0] if months else ""
+                if month and month not in App._sc:
+                    App._sc[month] = SC.compute(App.db(), month)
+                res = App._sc.get(month) or {"month": month, "kpis": []}
+            return self.send(200, {**res, "months": months})
         if u.path in ("/api/analytics/hdf", "/api/analytics/bp"):
             if not analytics_authorized():
                 return self.send(403, {"error": "The clinic-wide analytics are not enabled on this PC"})

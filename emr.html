@@ -112,6 +112,7 @@ table.g tbody tr.click:hover td{background:var(--accent-soft)}
 table.g.lined th{text-align:center;white-space:normal;line-height:1.25}
 table.g.lined th.l{text-align:left}
 table.sortable thead th{cursor:pointer;user-select:none}
+tr.scgrp td{background:var(--panel2)!important;padding-top:10px}
 table.sortable thead th:hover{color:var(--accent)}
 table.sortable thead th[data-dir]::after{content:" ▼";font-size:10px}
 table.sortable thead th[data-dir="1"]::after{content:" ▲"}
@@ -333,12 +334,14 @@ const _ico = p => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" s
 const ICON = {
   hdf: _ico(`<path d="M2 13.5h12"/><rect x="3" y="8" width="2.4" height="5.5"/><rect x="6.8" y="5" width="2.4" height="8.5"/><rect x="10.6" y="2.5" width="2.4" height="11"/>`),  // bar chart
   bp:  _ico(`<path d="M1.5 8.5h3l1.5-4 3 8 1.8-5.5 1 1.5h2.7"/>`),  // pulse line
+  sc:  _ico(`<rect x="3" y="2.5" width="10" height="12" rx="1.5"/><path d="M6 2.5v-1h4v1"/><path d="M5.5 8.5l1.8 1.8 3.4-3.6"/>`),  // clipboard check
 };
 function renderTabs(){
   const t = [`<button class="wtab ${S.cur==="census"?"on":""}" data-t="census">☰ Census <span class="small muted">${S.patients.filter(p => p.core).length}</span></button>`,
     ...(alborgShown() ? [`<button class="wtab ${S.cur==="alborg"?"on":""}" data-t="alborg">🧪 Al Borg labs</button>`] : []),
     ...(S.analytics ? [`<button class="wtab ${S.cur==="hdf_all"?"on":""}" data-t="hdf_all">${ICON.hdf} HDF quality</button>`,
-                       `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">${ICON.bp} BP / MAP</button>`] : []),
+                       `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">${ICON.bp} BP / MAP</button>`,
+                       `<button class="wtab ${S.cur==="sc_all"?"on":""}" data-t="sc_all">${ICON.sc} Score card</button>`] : []),
     `<button class="wtab ${S.cur==="wecare"?"on":""}" data-t="wecare">🩺 WeCare</button>`];
   for(const pid of S.tabs){ const c = S.charts[pid]; const p = S.patients.find(p => p.pid===pid);
     t.push(`<button class="wtab ${S.cur===pid?"on":""}" data-t="${pid}">${esc((c && c.name) || (p && p.name) || pid)} <span class="x" data-x="${pid}">✕</span></button>`); }
@@ -1723,6 +1726,85 @@ function drawClinicBp(d){
     <div class="card scroll" style="flex:1"><h3>High Post-MAP worklist <span class="muted">Post-MAP &gt; 105 · ${d.worklist.length} sessions</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">Date</th><th class="l">Patient</th><th>MAP pre</th><th>MAP post</th><th class="l">Flag</th><th class="l">Likely driver</th></tr></thead><tbody>${wl}</tbody></table></div></div>`;
 }
+/* ---------- clinic score card: MOH / DaVita DSQI / Interstellar HD & HDF, monthly ---------- */
+function renderScorecard(){
+  S.sc = S.sc || {};
+  const m = S.scMonth || "", key = "m|" + m, c = S.sc[key];
+  if(c && c.ver === S.version) return drawScorecard(c.data);
+  $("#main").innerHTML = `<div class="empty">Calculating the ${m ? monthName(m) + " " : ""}score card… (about 10 seconds the first time)</div>`;
+  api("/api/scorecard" + (m ? "?month=" + m : "")).then(d => {
+      S.sc["m|" + d.month] = S.sc[key] = {ver:S.version, data:d};
+      if(S.cur === "sc_all" && (S.scMonth || "") === m) drawScorecard(d);
+      if(!S.sc.trend || S.sc.trend.ver !== S.version)
+        api("/api/scorecard/trend?n=6").then(t => { S.sc.trend = {ver:S.version, data:t};
+          if(S.cur === "sc_all"){ const cur = S.sc["m|" + (S.scMonth || "")]; if(cur) drawScorecard(cur.data); } }).catch(() => {});
+    })
+    .catch(e => { $("#main").innerHTML = `<div class="card" style="margin:14px"><div class="b">${esc(String(e))}</div></div>`; });
+}
+const scPct = x => x && x.pct != null ? (Math.round(x.pct * 1000) / 10) + "%" : "–";
+const scCls = (k, x) => !x || x.pct == null || k.target == null ? "" : x.met ? "ok" : "hi";
+function scCell(k, x, small){
+  if(!x || x.pct == null) return `<span class="muted">–</span>`;
+  return `<span class="pill ${scCls(k, x)}" title="${x.in} of ${x.n}">${scPct(x)}</span>${small ? "" : ` <span class="small muted">${x.in}/${x.n}</span>`}`;
+}
+function drawScorecard(d){
+  const tr = S.sc.trend && S.sc.trend.ver === S.version ? S.sc.trend.data.months.filter(x => x.month !== d.month).slice(0, 5) : null;
+  const groups = [...new Set(d.kpis.map(k => k.std))];
+  const tgt = k => k.target == null ? "–" : (k.better === "down" ? "≤ " : "≥ ") + Math.round(k.target * 1000) / 10 + "%";
+  const body = groups.map(g => `<tr class="scgrp"><td colspan="${8 + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + d.kpis.filter(k => k.std === g).map(k => {
+      const e = k.emr, sc = k.sc, delta = e && sc && e.pct != null && sc.pct != null ? Math.round((e.pct - sc.pct) * 1000) / 10 : null;
+      return `<tr class="click" data-k="${k.id}"><td><b>${esc(k.name)}</b>${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}</td>
+        <td class="num">${tgt(k)}</td><td class="num" data-v="${e.pct ?? ""}">${scCell(k, e)}</td>
+        <td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
+        <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>
+        <td class="num">${e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
+        <td class="num">${e.missing || ""}</td><td class="num">${e.excluded || ""}</td>
+        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.emr && x.emr.pct != null ? x.emr.pct : ""}">${scCell(k, x.emr, 1)}${x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
+  const nl = d.not_in_lab_week || [];
+  $("#main").innerHTML = `<div class="clinicwrap census">
+    <div class="bar"><h2>Score card <span class="muted small">${monthName(d.month)}${d.lab_week ? ` · lab week ${fmtD(d.lab_week[0])} – ${fmtD(d.lab_week[1])}` : " · no lab week found"}</span></h2>
+      <label class="small muted" style="display:flex;align-items:center;gap:6px">Month <select class="scmonth">${(d.months || []).map(m => `<option value="${m}" ${m === d.month ? "selected" : ""}>${monthName(m)}</option>`).join("")}</select></label>
+      <button class="btn" onclick="window.print()">Print</button></div>
+    <div class="small muted" style="margin:0 0 10px">Swidi DB patients only · days in clinic counted from the 1st of the month: &gt;90 days (&gt;180 for MOH corrected Ca, phosphorus, iPTH, albumin) · a patient counts only if their labs were drawn in the lab week (Mon–Sun) · value = post repeat: results from the start of the lab week to month end, a later repeat replaces the lab-week result (iPTH: same window over the last 3 months) · an exclusion removes a patient only when out of target · <b>Calculated</b> = from the N7 / Al Borg labs in the EMR, <b>Score card</b> = same rules on that month's score card workbook.</div>
+    <div class="antiles" style="margin:0 0 12px">
+      ${clinicTile("Swidi DB patients", d.patients, "in the clinic this month")}
+      ${clinicTile("> 90 days", d.over90 ?? "–", "from the 1st of the month")}
+      ${clinicTile("> 180 days", d.over180 ?? "–", "")}
+      ${clinicTile("Labs in lab week", d.in_lab_week ?? "–", d.lab_week ? fmtD(d.lab_week[0]) + " – " + fmtD(d.lab_week[1]) : "")}
+      ${clinicTile("> 90 days, no lab-week labs", nl.length, "not counted", nl.length ? "warn" : "")}
+    </div>
+    <div class="card scroll" style="margin-bottom:12px"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right (sc = score card)" : " · loading previous months…"}</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>Calculated</th><th>Score card</th><th>Δ pts</th><th>Needed to target</th><th>Missing</th><th>Excluded</th>
+        ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
+    <div id="scdetail"></div>
+    ${nl.length ? `<details class="card" style="margin-top:12px"><summary class="b" style="cursor:pointer"><b>&gt; 90 days but no labs in the lab week</b> <span class="muted">${nl.length} · not counted in any lab KPI</span></summary>
+      <div class="b">${nl.map(p => `<div class="small" data-p="${p.pid}" style="padding:2px 0;cursor:pointer">${esc(p.name)} <span class="muted">· ${p.days} days</span></div>`).join("")}</div></details>` : ""}
+  </div>`;
+  const w = $("#main .clinicwrap");
+  w.onclick = e => { if(e.target.closest("thead")) return;
+    const tr2 = e.target.closest("tr[data-k]"); if(tr2){ S.scKpi = tr2.dataset.k; drawScDetail(d); return; }
+    if(e.target.closest("#scdetail")) return;
+    const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
+  $("#main .scmonth").onchange = ev => { S.scMonth = ev.target.value; S.scKpi = null; renderScorecard(); };
+  if(S.scKpi) drawScDetail(d, true);
+}
+function drawScDetail(d, quiet){
+  const k = d.kpis.find(x => x.id === S.scKpi); if(!k) return;
+  const st = {in:["ok","in target"], out:["hi","out"], excluded:["lo","excluded (out)"], missing:["warn","no result"]};
+  const rows = k.emr.rows.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num">${r.days}</td><td>${esc(r.mode || "")}</td>
+    <td class="num">${esc(r.v == null ? "" : String(r.v))}</td><td><span class="pill ${(st[r.state] || [""])[0]}">${(st[r.state] || [0, r.state])[1]}</span></td></tr>`).join("");
+  const rp = k.repeat;
+  const rep = rp ? `<div class="card scroll" style="margin-bottom:12px;border-left:4px solid var(--warn)"><h3>Repeat candidates <span class="muted">${rp.needed} more patient${rp.needed === 1 ? "" : "s"} in target needed · out of target and not excluded · ranked by how often a repeat brought them into range in the last 12 months</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Value now</th><th>Distance from range</th><th>Past repeats</th><th>Came into range</th><th>Success rate</th><th class="l">Likely</th></tr></thead><tbody>
+      ${rp.candidates.map(c => `<tr class="click" data-p="${c.pid}"><td><b>${esc(c.name)}</b></td><td class="num">${c.v ?? ""}</td><td class="num">${c.gap == null ? "" : c.gap}</td>
+        <td class="num">${c.repeats}</td><td class="num">${c.in_after}</td><td class="num" data-v="${c.rate ?? ""}">${c.rate == null ? '<span class="muted">no history</span>' : Math.round(c.rate * 100) + "%"}</td>
+        <td>${c.likely ? '<span class="pill ok">likely</span>' : ""}</td></tr>`).join("")}</tbody></table>
+      <div class="small muted" style="padding:6px 10px">Distance = how far outside the range, as a share of the range's width (0 = at the edge). Past repeats = months where a first out-of-range result was repeated the same month. A repeat drawn after the lab week (same month) replaces the lab-week result.</div></div>` : "";
+  $("#scdetail").innerHTML = rep + `<div class="card scroll"><h3>${esc(k.std)} · ${esc(k.name)} <span class="muted">${monthName(d.month)} · ${k.emr.in}/${k.emr.n} in target · click a patient to open the chart</span></h3>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Days in clinic</th><th class="l">Mode</th><th>Value</th><th class="l">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  $("#scdetail").onclick = e => { if(e.target.closest("thead")) return; const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
+  if(!quiet) $("#scdetail").scrollIntoView({behavior:"smooth", block:"start"});
+}
 function render(quiet){
   if(S.blocked) return showBlocked(S.blocked);
   if(quiet && S.rxOpen[S.cur] && (S.sub[S.cur]||"sum")==="meds"){ renderTabs(); return; }  // don't redraw a prescription being typed
@@ -1730,7 +1812,7 @@ function render(quiet){
   if(quiet && pane) scrollMemo[S.cur] = pane.scrollTop;
   renderTabs();
   if(S.cur==="census") renderCensus(); else if(S.cur==="alborg") renderAlborg(); else if(S.cur==="wecare") renderWecare(); else if(S.cur==="setup") renderSetup();
-  else if(S.cur==="hdf_all") renderClinic("hdf"); else if(S.cur==="bp_all") renderClinic("bp"); else renderChart(S.cur);
+  else if(S.cur==="hdf_all") renderClinic("hdf"); else if(S.cur==="bp_all") renderClinic("bp"); else if(S.cur==="sc_all") renderScorecard(); else renderChart(S.cur);
   const p2 = $("#pane") || $("#main .scroll");
   if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
 }
