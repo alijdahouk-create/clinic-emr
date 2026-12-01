@@ -122,6 +122,8 @@ class App:
     scanner = E.Scanner()
     local = threading.local()
     plist = (None, [])  # (version, list)
+    _an_lock = threading.Lock()  # clinic-wide HDF/BP: per-month cache {month: patients}, rebuilt when data changes
+    _an, _an_ver, _an_months = {}, None, None
     plock = threading.Lock()
 
     @classmethod
@@ -320,16 +322,21 @@ class Handler(BaseHTTPRequestHandler):
             if not analytics_authorized():
                 return self.send(403, {"error": "The clinic-wide analytics are not enabled on this PC"})
             import analytics as A
-            ver = App.view_version()
-            if getattr(App, "_an_ver", None) != ver:       # recompute only when the data changed
-                App._an = E.clinic_analytics(App.db())
-                App._an_ver = ver
             fn = A.clinic_hdf if u.path.endswith("hdf") else A.clinic_bp
-            months = A.clinic_months(App._an)                 # Swidi-active patients only, one month at a time
-            month = (q.get("month") or [""])[0]
-            if month not in months:
-                month = months[0] if months else ""
-            return self.send(200, {**fn(A.for_month(App._an, month)), "month": month, "months": months})
+            with App._an_lock:                                # one build at a time; others wait and reuse it
+                ver = App.view_version()
+                if getattr(App, "_an_ver", None) != ver:      # data changed -> drop the cached months
+                    App._an, App._an_ver, App._an_months = {}, ver, None
+                if App._an_months is None:
+                    App._an_months = E.clinic_months(App.db())
+                months = App._an_months
+                month = (q.get("month") or [""])[0]
+                if month not in months:
+                    month = months[0] if months else ""
+                if month not in App._an:                      # Swidi-active patients, this month's sessions only
+                    App._an[month] = E.clinic_analytics(App.db(), month) if month else []
+                pts = App._an[month]
+            return self.send(200, {**fn(pts), "month": month, "months": months})
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())

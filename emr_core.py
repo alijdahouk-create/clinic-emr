@@ -2034,10 +2034,18 @@ def build_sessions(sess_rows):
     return out
 
 
-def clinic_analytics(con):
+def clinic_months(con):
+    """Months (YYYY-MM) that have treatment-log sessions, newest first (index-only read of records(kind, date))."""
+    return [r[0] for r in con.execute(
+        "SELECT DISTINCT substr(date, 1, 7) m FROM records WHERE kind='session' AND date IS NOT NULL AND date <> '' ORDER BY m DESC")
+        if r[0] and len(r[0]) == 7]
+
+
+def clinic_analytics(con, month=None):
     """The clinic's ACTIVE patients (Status = Active in the Swidi DB master list - owner rule) with their
-    deduped, metric-tagged sessions - input for the house-wide HDF / BP rollups (filtered per month by
-    the caller). No master list -> nobody is known to be active -> empty."""
+    deduped, metric-tagged sessions - input for the house-wide HDF / BP rollups. `month` ('YYYY-MM') loads
+    only that month's sessions (fast: records(kind, date) index; dedup is per day, so nothing is lost).
+    No master list -> nobody is known to be active -> empty."""
     load_canon(con)
     names, dbmod, active = {}, {}, set()
     mfid, _ = master_file(con)
@@ -2055,10 +2063,18 @@ def clinic_analytics(con):
     for pid, data in con.execute(f"SELECT pid, min(data) FROM records WHERE kind='ident' AND k='full_name' AND pid IN ({ph}) GROUP BY pid", tuple(active)):
         names[pid] = names.get(pid) or json.loads(data)["v"]
     rows_by, meds_by = {}, {}
-    for pid, d, k, data, fid, path, xd, mtime in con.execute(
-            f"""SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
-               FROM records r JOIN files f ON f.id=r.file_id WHERE r.kind='session' AND r.pid IN ({ph})""", tuple(active)):
-        rows_by.setdefault(pid, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
+    if month:
+        y, mo = int(month[:4]), int(month[5:7])
+        nxt = f"{y + (mo == 12):04d}-{mo % 12 + 1:02d}"
+        sql = ("""SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
+                  FROM records r INDEXED BY ix_rec_kind JOIN files f ON f.id=r.file_id
+                  WHERE r.kind='session' AND r.date >= ? AND r.date < ?""", (month + "-01", nxt + "-01"))
+    else:
+        sql = (f"""SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
+                   FROM records r JOIN files f ON f.id=r.file_id WHERE r.kind='session' AND r.pid IN ({ph})""", tuple(active))
+    for pid, d, k, data, fid, path, xd, mtime in con.execute(*sql):
+        if pid in active:
+            rows_by.setdefault(pid, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
     for pid, k in con.execute(f"SELECT DISTINCT pid, k FROM records WHERE kind='home_med' AND pid IN ({ph})", tuple(active)):
         meds_by.setdefault(pid, []).append(k)
     out = []
