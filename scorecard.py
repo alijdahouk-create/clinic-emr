@@ -47,7 +47,8 @@ RULES = [
     # ---- DaVita BALANCED DSQI ----
     R(id="d_map", std="DSQI", name="Post-MAP ≤ 105 (all sessions of the month)", test=None, kind="map_sessions", hi=105,
       target=.80),
-    R(id="d_ferr", std="DSQI", name="Ferritin 200–800 ng/ml", test="Ferritin", lo=200, hi=800, exc="anemia", target=.60),
+    # score card '>90 (MAIN) post_rep' X5: "ferritin davita (200-600) 60%", Hb exclusion applied
+    R(id="d_ferr", std="DSQI", name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia", target=.60),
     R(id="d_pth", std="DSQI", name="iPTH 150–600 pg/ml (quarterly)", test="PTH", lo=150, hi=600, exc="ptx", target=.75,
       quarterly=True),
     R(id="d_alb", std="DSQI", name="Albumin ≥ 3.5 g/dl", test="Albumin", lo=3.5, target=.95),
