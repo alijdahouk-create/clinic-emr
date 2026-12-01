@@ -32,7 +32,7 @@ RULES = [
     # ---- MOH (MOH EXTERNAL sheet) ----
     R(id="m_hb", std="MOH", name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="anemia", target=.85),
     R(id="m_tsat", std="MOH", name="TSAT 20–40 %", test="Transferrin Saturation", lo=20, hi=40, exc="anemia"),
-    R(id="m_ferr", std="MOH", name="Ferritin 200–800 ng/ml", test="Ferritin", lo=200, hi=800, exc="anemia"),
+    R(id="m_ferr", std="MOH", name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia"),
     R(id="m_ktv", std="MOH", name="Kt/V ≥ 1.4", test="Kt/V", lo=1.4, target=.85),
     R(id="m_idwg", std="MOH", name="Average IDWG < 4 %", test=None, kind="idwg", hi=4, target=.85),
     R(id="m_map", std="MOH", name="Average post-MAP ≤ 105 mmHg", test=None, kind="map_avg", hi=105, target=.85),
@@ -65,7 +65,7 @@ for _m, _ktv, _po4, _cvc in (("HD", .92, .82, .28), ("HDF", .95, .80, .10)):
         R(id=f"{_m}_po4", std=_s, mode=_m, name="Phosphorus ≤ 5.5 mg/dl", test="Phosphorus", hi=5.5, target=_po4),
         R(id=f"{_m}_tsat", std=_s, mode=_m, name="TSAT 20–50 %", test="Transferrin Saturation", lo=20, hi=50,
           exc="anemia"),
-        R(id=f"{_m}_ferr", std=_s, mode=_m, name="Ferritin 200–800 ng/ml", test="Ferritin", lo=200, hi=800, exc="anemia"),
+        R(id=f"{_m}_ferr", std=_s, mode=_m, name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia"),
         R(id=f"{_m}_cca", std=_s, mode=_m, name="Corrected Ca ≤ 10.2 mg/dl", test="Calcium (Corrected)", hi=10.2,
           exc="ptx"),
         R(id=f"{_m}_pth", std=_s, mode=_m, name="iPTH 150–600 pg/ml (quarterly)", test="PTH", lo=150, hi=600,
@@ -303,7 +303,12 @@ def compute(con, month):
         return True
 
     out = []
+    pth_month = start.month in (3, 6, 9, 12)  # iPTH is a quarterly KPI: reported in Mar, Jun, Sep and Dec only
     for rule in RULES:
+        if rule["quarterly"] and not pth_month:
+            empty = {"n": 0, "in": 0, "pct": None, "met": None, "needed": 0, "missing": 0, "excluded": 0, "rows": []}
+            out.append({**rule, "emr": empty, "sc": empty, "off_month": True})
+            continue
         res = {"emr": _calc(rule, [P for P in pop.values() if eligible(P, rule)], False)}
         if rule["kind"] == "lab":
             res["sc"] = _calc(rule, [P for P in pop.values() if eligible(P, rule, True)], True)
