@@ -1468,6 +1468,15 @@ KPIS = [
 
 def exclusion_groups(e):
     """'anemia' / 'mbd' / 'vac' for one exclusion row (section heading first, then code and text)."""
+    # the N7 code decides first (logs printed without section headings): DVEXCLUSION_001-005 BMD (001 PTX performed,
+    # 002 scheduled, 003 planned / referred, 004 non-compliance), 006-010 anemia, VAC05x vascular access
+    m = re.match(r"\s*dv\s*exclusion_?0*(\d+)", str(e.get("code") or ""), re.I)
+    if m and 1 <= int(m.group(1)) <= 5:
+        return {"mbd"}
+    if m and 6 <= int(m.group(1)) <= 10:
+        return {"anemia"}
+    if re.match(r"\s*vac\s*0*\d", str(e.get("code") or ""), re.I):
+        return {"vac"}
     s = f"{e.get('section') or ''} | {e.get('code') or ''} | {e.get('text') or ''}".lower()
     out = set()
     if re.search(r"vac|vascular|access|fistula|catheter|cvc", s.split("|")[0] + s.split("|")[1]):

@@ -332,8 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
             import scorecard as SC
             month = (q.get("month") or [""])[0]
-            return self.send(200, {**SC.exclusion_history(App.db(), month),
-                                   "kinds": {k: v[0] for k, v in SC.MANUAL_KINDS.items()}})
+            return self.send(200, SC.exclusion_history(App.db(), month))
         if u.path in ("/api/scorecard", "/api/scorecard/trend"):  # monthly MOH / DSQI / Interstellar KPIs (gated)
             if not kpi_authorized():
                 return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
@@ -509,8 +508,8 @@ class Handler(BaseHTTPRequestHandler):
                     SC.delete_upload(body.get("id"))
                     res = {"ok": True}
                 elif act == "add":
-                    res = SC.manual_add(body.get("pid"), body.get("kind"), body.get("code"), body.get("text"),
-                                        body.get("from"), body.get("until"))
+                    res = SC.manual_add(body.get("pid"), body.get("code"), body.get("text"), body.get("from"),
+                                        body.get("until"))
                 elif act == "delete_manual":
                     SC.manual_delete(body.get("id"))
                     res = {"ok": True}

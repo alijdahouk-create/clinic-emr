@@ -347,29 +347,40 @@ def compute(con, month):
             else:
                 if not valid(e, x_lo, x_hi):
                     continue
-                g = E.exclusion_groups(e) - {"mbd"}  # 'mbd' comes only from the month's newest log
-                txt = f"{e.get('code') or ''} {e.get('text') or ''}".lower()
-                if "parathyroidectomy" in txt and re.search(r"perform|done|post", txt):
-                    g.add("ptx")
-                if re.search(r"exclusion_?0*10", txt) or "haemoglobin above 12" in txt or "hemoglobin above 12" in txt:
-                    g.add("dv010")  # DVEXCLUSION_010: Hb > 12 without ESA - the only exclusion DaVita applies to anemia KPIs
+                g = row_groups(e) - {"mbd"}  # 'mbd' comes only from the month's newest log
                 if not g:
                     continue
             pop[p]["excl"].update(g)
             exc_rows.append({"pid": p, "name": pop[p]["name"], "code": e.get("code"), "text": e.get("text"),
                              "type": _exc_type(e), "from": e.get("from"), "until": e.get("until"), "log": which})
-    # exclusions added directly in the EMR (KPI tab): BMD kinds valid in the month, the others valid in the lab week
+    # exclusions added directly in the EMR (KPI tab). They stand in until the N7 log catches up: once a log for this
+    # month is printed / uploaded AFTER the exclusion was added, that log decides (has it -> the log's copy counts;
+    # does not -> it no longer counts and shows as replaced). BMD: valid in the month; the others: in the lab week.
+    manual_replaced = []
     for e in manual_list():
         p = e.get("pid")
         if p not in pop:
             continue
-        g = set(MANUAL_KINDS.get(e.get("kind"), ("", ()))[1])
-        if not g or not (valid(e, s_iso, e_iso) if "mbd" in g else valid(e, x_lo, x_hi)):
-            continue
-        pop[p]["excl"].update(g)
-        exc_rows.append({"pid": p, "name": pop[p]["name"], "code": e.get("code"), "text": e.get("text"),
-                         "type": MANUAL_KINDS[e["kind"]][0], "from": e.get("from"), "until": e.get("until"),
-                         "log": "manual", "id": e.get("id"), "added": e.get("added")})
+        g = row_groups(e)
+        used, by = set(), None
+        if "mbd" in g and valid(e, s_iso, e_iso):
+            if _newer_log(log_bmd, e):
+                by = log_bmd
+            else:
+                used.add("mbd")
+        rest = g - {"mbd"}
+        if rest and valid(e, x_lo, x_hi):
+            if _newer_log(log, e):
+                by = by or log
+            else:
+                used |= rest
+        row = {"pid": p, "name": pop[p]["name"], "code": e.get("code"), "text": e.get("text"), "type": _exc_type(e),
+               "from": e.get("from"), "until": e.get("until"), "log": "manual", "id": e.get("id"), "added": e.get("added")}
+        if used:
+            pop[p]["excl"].update(used)
+            exc_rows.append(row)
+        elif by:
+            manual_replaced.append({**row, "replaced_by": {"file": by["file"], "date": by["date"]}})
 
     # --- the month's sessions: modality, post-MAP, IDWG, convection volume ---
     srows = {}
@@ -465,7 +476,7 @@ def compute(con, month):
     return {"month": month, "lab_week": lw_out, "kpis": out, "patients": len(pop), "bmd_plan": bmd,
             "exclusion_log": log_used, "official_file": off["file"] if off else None,
             "need_exclusion_log": {"from": s_iso, "to": win_hi} if need_log else None,
-            "exclusions": exc_rows, "exclusion_source": "upload" if ups else "share",
+            "exclusions": exc_rows, "exclusion_source": "upload" if ups else "share", "manual_replaced": manual_replaced,
             "exclusion_uploads": [{"id": l["id"], "file": l["file"], "date": l["date"], "uploaded": l["uploaded"],
                                    "patients": len({r["pid"] for r in l["rows"]})} for l in ups],
             "bmd_exclusion_log": bmd_log_used, "need_bmd_log": {"from": s_iso, "to": e_iso} if need_bmd_log else None,
@@ -867,13 +878,52 @@ def save_upload(name, raw):
 
 # exclusions added in the EMR itself (owner, 2026-12-02) - kept in the EMR's data folder, N7 is not changed
 MANUAL = os.path.join(EXC_DIR, "manual.json")
-MANUAL_KINDS = {  # kind -> (label, exclusion groups it gives)
-    "anemia": ("Anemia", ("anemia",)),
-    "dv010": ("Anemia - Hb > 12 without ESA (DSQI 010)", ("anemia", "dv010")),
-    "bmd": ("BMD (e.g. non-compliance)", ("mbd",)),
-    "ptx": ("BMD - parathyroidectomy performed", ("mbd", "ptx")),
-    "vac": ("VAC", ("vac",)),
-}
+def row_groups(e):
+    """Exclusion groups of one log row or EMR-added exclusion, with the DSQI-only flags: 'ptx' = parathyroidectomy
+    PERFORMED (DVEXCLUSION_001), 'dv010' = Hb > 12 without ESA (DVEXCLUSION_010)."""
+    if e.get("kind") in LEGACY_KINDS:  # added before the N7-code dropdown
+        return set(LEGACY_KINDS[e["kind"]])
+    g = set(E.exclusion_groups(e))
+    code = str(e.get("code") or "").upper().replace(" ", "")
+    txt = f"{code} {e.get('text') or ''}".lower()
+    if re.search(r"exclusion_?0*1(?!\d)", code.lower()) or ("parathyroidectomy" in txt and re.search(r"perform|done|post", txt)):
+        g.add("ptx")
+    if re.search(r"exclusion_?0*10(?!\d)", code.lower()) or "haemoglobin above 12" in txt or "hemoglobin above 12" in txt:
+        g.add("dv010")  # the only exclusion DaVita applies to anemia KPIs
+    return g
+
+
+LEGACY_KINDS = {"anemia": ("anemia",), "dv010": ("anemia", "dv010"), "bmd": ("mbd",), "ptx": ("mbd", "ptx"),
+                "vac": ("vac",)}
+
+
+def _newer_log(L, e):
+    """True when log L was printed / uploaded after the EMR-added exclusion e (so the log decides)."""
+    if not L:
+        return False
+    added = str(e.get("added") or "")
+    d = str(L.get("date") or "")[:10]
+    if d > added[:10]:
+        return True
+    return d == added[:10] and bool(L.get("uploaded")) and L["uploaded"][:13] >= added[:16].replace("-", "").replace(" ", "-").replace(":", "")
+
+
+def exclusion_options(logs):
+    """Every exclusion code in the N7 logs with its N7 text and type, for the dropdown (most used text per code)."""
+    seen = {}
+    for l in logs:
+        for r in l["rows"]:
+            code = str(r.get("code") or "").strip().upper()
+            if not code:
+                continue
+            t = seen.setdefault(code, {})
+            t[str(r.get("text") or "").strip()] = t.get(str(r.get("text") or "").strip(), 0) + 1
+    out = []
+    for code, texts in seen.items():
+        text = max(texts, key=texts.get)
+        out.append({"code": code, "text": text, "type": _exc_type({"code": code, "text": text})})
+    order = {"Anemia": 0, "BMD": 1, "VAC": 2}
+    return sorted(out, key=lambda o: (order.get(o["type"], 9), o["code"]))
 
 
 def manual_list():
@@ -892,20 +942,23 @@ def _manual_save(items):
     os.replace(tmp, MANUAL)
 
 
-def manual_add(pid, kind, code, text, start, until=None):
+def manual_add(pid, code, text, start, until=None):
     if not E.ID_RE.fullmatch(str(pid or "")):
         raise ValueError("Choose a patient.")
-    if kind not in MANUAL_KINDS:
-        raise ValueError("Choose the type of exclusion.")
+    code = str(code or "").strip().upper()[:40]
+    if not code:
+        raise ValueError("Choose the exclusion from the list.")
     start, until = E.to_date(start), E.to_date(until) if until else None
     if not start:
         raise ValueError("Enter the date the exclusion is valid from.")
     if until and until < start:
         raise ValueError("'Valid until' is before 'valid from'.")
+    item = {"id": f"m{dt.datetime.now():%Y%m%d%H%M%S%f}", "pid": str(pid), "code": code,
+            "text": str(text or "").strip()[:300], "from": start, "until": until,
+            "added": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    if not row_groups(item):
+        raise ValueError("This code is not an anemia, BMD or VAC exclusion.")
     items = manual_list()
-    item = {"id": f"m{dt.datetime.now():%Y%m%d%H%M%S%f}", "pid": str(pid), "kind": kind,
-            "code": str(code or "").strip()[:40], "text": str(text or "").strip()[:300] or MANUAL_KINDS[kind][0],
-            "from": start, "until": until, "added": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
     items.append(item)
     _manual_save(items)
     return item
@@ -961,10 +1014,12 @@ def exclusion_history(con, month):
         h["active"] = k in newest
         h["source"] = "N7 log"
     today = dt.date.today().isoformat()
+    newest_log = prev[0] if prev else None
     for e in manual_list():
-        h = {**item(e), "type": MANUAL_KINDS.get(e.get("kind"), ("Other",))[0], "first_seen": e.get("added", "")[:10],
-             "last_seen": "", "logs": 0, "source": "added in EMR", "id": e.get("id"),
-             "active": not e.get("until") or e["until"] >= today}
+        replaced = _newer_log(newest_log, e)
+        h = {**item(e), "first_seen": e.get("added", "")[:10], "last_seen": "", "logs": 0,
+             "source": f"added in EMR · replaced by {newest_log['file']}" if replaced else "added in EMR",
+             "id": e.get("id"), "active": not replaced and (not e.get("until") or e["until"] >= today)}
         hist[("manual", e.get("id"))] = h
         if (e.get("added") or "")[:7] == month:
             changes.append({"file": "Added in the EMR", "date": e.get("added", "")[:10], "source": "manual",
@@ -972,7 +1027,7 @@ def exclusion_history(con, month):
     return {"logs": [{"file": l["file"], "date": l["date"], "source": l["source"],
                       "patients": len({r["pid"] for r in l["rows"]})} for l in logs][-40:],
             "newest": {"file": prev[0]["file"], "date": prev[0]["date"]} if prev else None,
-            "changes": changes,
+            "changes": changes, "options": exclusion_options(logs),
             "history": sorted(hist.values(), key=lambda h: (str(h["name"]).lower(), h["first_seen"]))}
 
 

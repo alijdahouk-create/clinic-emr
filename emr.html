@@ -1814,18 +1814,19 @@ function drawScExclusions(d){
     ${excLogCard(d)}
     <div class="card" style="margin:0 0 12px;flex:none"><h3>Uploaded logs for ${esc(monthName(d.month))} <span class="muted">${ups.length ? "used instead of the logs on the shared folder" : "none – the logs found on the shared folder are used"}</span></h3>
       ${ups.length ? `<table class="g lined"><thead><tr><th class="l">File</th><th>Printed on</th><th>Uploaded</th><th>Patients</th><th></th></tr></thead><tbody>${ups.map(u => `<tr><td class="l">${esc(u.file)}</td><td>${D(u.date)}</td><td class="small muted">${esc(u.uploaded.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, "$3/$2/$1 $4:$5"))}</td><td class="num">${u.patients}</td><td><button class="btn" data-delup="${esc(u.id)}">Remove</button></td></tr>`).join("")}</tbody></table>` : ""}</div>
-    <div class="card" style="margin:0 0 12px;flex:none"><h3>Add an exclusion <span class="muted">counts in the KPIs at once; also enter it in N7</span></h3>
+    <div class="card" style="margin:0 0 12px;flex:none"><h3>Add an exclusion <span class="muted">counts in the KPIs at once until a newer N7 log for the month arrives – then the log decides; also enter it in N7</span></h3>
       <div class="b" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">
         <label class="small">Patient<br><input id="xe_p" list="xe_pl" placeholder="name or ID" style="min-width:240px"><datalist id="xe_pl">${[...pats].map(([p, n]) => `<option value="${esc(n)} (${p})">`).join("")}</datalist></label>
-        <label class="small">Type<br><select id="xe_k">${Object.entries(h.kinds || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label>
-        <label class="small">Code<br><input id="xe_c" placeholder="e.g. DVEXCLUSION_004" style="width:150px"></label>
-        <label class="small">Reason<br><input id="xe_t" placeholder="e.g. non-compliance" style="min-width:200px"></label>
+        <label class="small">Exclusion (as in the N7 exclusion log)<br><select id="xe_o" style="max-width:520px"><option value="">– choose –</option>${[...new Set((h.options || []).map(o => o.type))].map(t => `<optgroup label="${esc(t)}">${(h.options || []).filter(o => o.type === t).map(o => `<option value="${esc(o.code)}">${esc(o.code)} – ${esc(o.text.replace(/^(VAC )?MOH Exclusions?\s*_?\s*/i, "").slice(0, 90))}</option>`).join("")}</optgroup>`).join("")}</select></label>
         <label class="small">Valid from<br><input id="xe_f" type="date" value="${d.month}-01"></label>
         <label class="small">Valid until<br><input id="xe_u" type="date"></label>
         <button class="btn" id="xe_add">Add exclusion</button></div></div>
     <div class="card" style="margin:0 0 12px;flex:none"><h3>Exclusions used for ${esc(monthName(d.month))} <span class="muted">${used.length} · “Removes from” = the KPIs where the patient was out of target and is left out</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">Type</th><th class="l">Code</th><th class="l">Reason</th><th>Valid from</th><th>Valid until</th><th class="l">From</th><th class="l">Removes from</th><th></th></tr></thead><tbody>
       ${used.map(x => `<tr>${row(x, `<td class="l small">${esc(LOGN[x.log] || x.log)}</td><td class="l small" style="white-space:normal;max-width:260px">${x.removes && x.removes.length ? esc(x.removes.join(", ")) : '<span class="muted">none (in target or no result)</span>'}</td><td>${x.log === "manual" ? `<button class="btn" data-delman="${esc(x.id)}">Remove</button>` : ""}</td>`)}</tr>`).join("") || `<tr><td colspan="9" class="muted">No exclusions for this month yet.</td></tr>`}</tbody></table></div>
+    ${(d.manual_replaced || []).length ? `<div class="card" style="margin:0 0 12px;flex:none"><h3>Added in the EMR, replaced by a newer N7 log <span class="muted">no longer counted – the log printed after them decides</span></h3>
+      <table class="g lined"><thead><tr><th class="l">Patient</th><th class="l">Type</th><th class="l">Code</th><th class="l">Reason</th><th>Valid from</th><th>Valid until</th><th class="l">Replaced by</th><th></th></tr></thead><tbody>
+      ${d.manual_replaced.map(x => `<tr>${row(x, `<td class="l small">${esc(x.replaced_by.file)} (${D(x.replaced_by.date)})</td><td><button class="btn" data-delman="${esc(x.id)}">Remove</button></td>`)}</tr>`).join("")}</tbody></table></div>` : ""}
     <div class="card" style="margin:0 0 12px;flex:none"><h3>What changed in ${esc(monthName(d.month))} <span class="muted">each log against the one before it</span></h3><div class="b">
       ${ch.map(c => `<div style="margin:0 0 10px"><b>${esc(c.file)}</b> <span class="muted small">${c.source === "manual" ? "added in the EMR " + esc(c.uploaded) : `printed ${D(c.date)}${c.source === "upload" ? " · uploaded" : " · shared folder"}${c.prev ? ` · compared with ${esc(c.prev.file)} (${D(c.prev.date)})` : ""}`}</span>
         ${c.added.length || c.removed.length ? `<div class="small" style="margin-top:3px">${c.added.map(x => `<div><span class="pill ok">+ added</span> ${esc(x.name)} · ${esc(x.type)} · ${esc(x.code || "")} ${esc(x.text || "")} · from ${D(x.from)}</div>`).join("")}${c.removed.map(x => `<div><span class="pill hi">− ended</span> ${esc(x.name)} · ${esc(x.type)} · ${esc(x.code || "")} ${esc(x.text || "")}</div>`).join("")}</div>` : `<div class="small muted">no change</div>`}</div>`).join("") || `<div class="muted small">No exclusion log saved or uploaded in this month.</div>`}</div></div>
@@ -1846,7 +1847,9 @@ function drawScExclusions(d){
   $("#xe_add").onclick = () => {
     const v = $("#xe_p").value, m = v.match(/\b([12]\d{9})\b/) || [...pats].map(([p, n]) => n === v.trim() ? [p, p] : null).find(Boolean);
     if(!m) return alert("Choose the patient from the list (name and ID).");
-    post({action:"add", pid:m[1], kind:$("#xe_k").value, code:$("#xe_c").value, text:$("#xe_t").value, from:$("#xe_f").value, until:$("#xe_u").value || null},
+    const o = (h.options || []).find(o => o.code === $("#xe_o").value);
+    if(!o) return alert("Choose the exclusion from the list.");
+    post({action:"add", pid:m[1], code:o.code, text:o.text, from:$("#xe_f").value, until:$("#xe_u").value || null},
          () => scRefresh(d.month));
   };
 }
