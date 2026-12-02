@@ -90,6 +90,34 @@ input,select{font:inherit;color:var(--text);background:var(--panel);border:1px s
 .wtab.on{background:var(--bg);color:var(--text);opacity:1}
 .wtab .x{opacity:.5;padding:0 2px}.wtab .x:hover{opacity:1}
 #main{flex:1;min-height:0;display:flex}
+/* home dashboard */
+.home{flex:1;overflow-y:auto;padding:16px 18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.home .hello{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.home .hello h2{margin:0;font-size:20px}
+.home .chips{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.chip{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:3px 12px;font-size:12px}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:10px 14px;text-align:left}
+.tile:hover{background:var(--accent-soft)}
+.tile .n{font-size:28px;font-weight:700;line-height:1.1}
+.tile .l{color:var(--muted);font-size:12px}
+.tile.t-hi{border-left-color:var(--hi)} .tile.t-hi .n{color:var(--hi)}
+.tile.t-warn{border-left-color:var(--warn)} .tile.t-ok{border-left-color:var(--ok)}
+.hgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;align-items:start}
+.hcard{background:var(--panel);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;max-height:560px}
+.hcard h3{margin:0;font-size:14px;padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+.hcard h3 .c{margin-left:auto;font-weight:400;color:var(--muted);font-size:12px}
+.hcard .lst{overflow-y:auto}
+.hcard .empty{padding:14px}
+.hrow{display:flex;align-items:center;gap:8px;padding:6px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.hrow:hover{background:var(--accent-soft)}
+.hrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hrow .rt{text-align:right;max-width:55%}
+.hsub{padding:5px 14px;background:var(--panel2);font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;border-bottom:1px solid var(--line)}
+.lchip{display:inline-block;font-size:11px;padding:1px 6px;margin:1px 0;border-radius:4px;white-space:nowrap}
+.lchip.H{background:var(--hi-bg);color:var(--hi)} .lchip.L{background:var(--lo-bg);color:var(--lo)}
+.hcard .more{padding:8px 14px;text-align:center}
 /* census */
 .census{flex:1;display:flex;flex-direction:column;min-width:0;padding:12px 14px;gap:10px}
 .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -246,7 +274,7 @@ const medLabel = n => String(n || "").replace(/^#\s*/, "").replace(/_/g, " ").re
 const fmtD = d => { if(!d) return ""; d = xlSerial(d) || d; const [y,m,dd] = String(d).slice(0,10).split("-"); return y && m ? `${dd}/${m}/${y}` : d; };
 const n1 = v => v==null||v==="" ? "" : (typeof v==="number" ? (Math.round(v*100)/100) : v);
 
-let S = {patients:[], version:-1, tabs:[], cur:"census", charts:{}, sub:{}, docSel:{}, pq:{}, q:null, qmonth:"", qsel:"hb", qfilter:"out",
+let S = {patients:[], version:-1, tabs:[], cur:"home", charts:{}, sub:{}, docSel:{}, pq:{}, q:null, qmonth:"", qsel:"hb", qfilter:"out",
   mx:{}, rxOpen:{}, rev:{}};
 function loadMeds(pid){
   S.mx[pid] = S.mx[pid] || {loading:true};
@@ -291,10 +319,11 @@ async function poll(){
       return;
     }
     if(st.phase==="reading files") t = `Reading new files ${st.done}/${st.queued}`;
-    else if(st.phase==="idle" && st.last_end) t = `Up to date · checked ${new Date(st.last_end*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · ${st.patients} patients`;
+    else if(st.phase==="idle" && st.last_end) t = `Up to date · checked ${new Date(st.last_end*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})} · ${S.patients.length ? S.patients.filter(isActive).length + " active patients" : st.patients + " IDs"}`;
+    if(st.version !== S.version){ S.version = st.version; await reloadAll(); }
+    if(st.phase==="idle" && st.last_end) t = t.replace(/· \d+ IDs$/, "· " + S.patients.filter(isActive).length + " active patients");
     $("#scantext").textContent = t;
     $("#scantext").title = st.current || "";
-    if(st.version !== S.version){ S.version = st.version; await reloadAll(); }
   }catch(e){ $("#scan .dot").className = "dot bad";
     $("#scantext").textContent = e==="forbidden" ? "Window is out of date – close it and open Clinic EMR again" : "EMR service is restarting – reconnecting…"; }
 }
@@ -321,7 +350,7 @@ function openChart(pid){
   loadMeds(pid);
   render();
 }
-function closeTab(pid){ S.tabs = S.tabs.filter(x => x!==pid); delete S.charts[pid]; if(S.cur===pid) S.cur = S.tabs.at(-1) || "census"; render(); }
+function closeTab(pid){ S.tabs = S.tabs.filter(x => x!==pid); delete S.charts[pid]; if(S.cur===pid) S.cur = S.tabs.at(-1) || "home"; render(); }
 // the Al Borg labs tab is hidden (it is the owner's setup, not for other users): Ctrl+Alt+A shows / hides it on this PC
 // Al Borg is only for clinics the owner activated (signed code): S.alborgOk comes from /api/status
 const alborgShown = () => { try{ return !!S.alborgOk && localStorage.getItem("emr-alborg") === "1"; }catch(e){ return false; } };
@@ -353,7 +382,9 @@ const ICON = {
   sc:  _ico(`<rect x="3" y="2.5" width="10" height="12" rx="1.5"/><path d="M6 2.5v-1h4v1"/><path d="M5.5 8.5l1.8 1.8 3.4-3.6"/>`),  // clipboard check
 };
 function renderTabs(){
-  const t = [`<button class="wtab ${S.cur==="census"?"on":""}" data-t="census">☰ Census <span class="small muted">${S.patients.filter(p => p.core).length}</span></button>`,
+  const nAct = S.patients.filter(isActive).length;
+  const t = [`<button class="wtab ${S.cur==="home"?"on":""}" data-t="home">⌂ Home</button>`,
+    `<button class="wtab ${S.cur==="census"?"on":""}" data-t="census" title="Active patients in the Swidi DB">☰ Census <span class="small muted">${nAct || ""}</span></button>`,
     ...(alborgShown() ? [`<button class="wtab ${S.cur==="alborg"?"on":""}" data-t="alborg">🧪 Al Borg labs</button>`] : []),
     ...(S.analytics ? [`<button class="wtab ${S.cur==="hdf_all"?"on":""}" data-t="hdf_all">${ICON.hdf} HDF quality</button>`,
                        `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">${ICON.bp} BP / MAP</button>`] : []),
@@ -377,6 +408,7 @@ const SORTERS = {name:(a,b)=>String(a.name).localeCompare(String(b.name)), last:
 const DAY_ORDER = ["sat","sun","mon","tue","wed","thu","fri"];
 const shiftOrder = (a, b) => { const k = s => { const m = String(s).toLowerCase(); const d = DAY_ORDER.findIndex(x => m.startsWith(x)); const n = (m.match(/(\d)/)||[])[1] || 9; return (d<0?9:d)*10 + +n; };
   return k(a) - k(b) || String(a).localeCompare(String(b)); };
+const isActive = p => p.core && /^active$/i.test(p.mstatus || "");
 const stOf = p => p.master ? (p.mstatus || "—") : "Not in the patient list";
 function filtered(){
   const q = $("#search").value.trim().toLowerCase();
@@ -412,7 +444,7 @@ function renderCensus(){
       <select id="fsort"><option value="name">Sort: name</option><option value="last" ${F.sort==="last"?"selected":""}>Sort: last session</option><option value="docs" ${F.sort==="docs"?"selected":""}>Sort: documents</option><option value="shift" ${F.sort==="shift"?"selected":""}>Sort: shift</option></select>
       <label title="Patients whose KPI flow sheet is not yet ticked as reviewed for ${ymName(NOW_YM)}"><input type="checkbox" id="fnotrev" ${F.notrev?"checked":""}> Not reviewed this month (${S.patients.filter(p => p.core && stOf(p)==="Active" && !S.rev[p.pid]).length})</label>
       <label title="IDs that appear only in a file name or a tracker sheet, not in any clinical extract or patient folder"><input type="checkbox" id="fstray" ${F.stray?"checked":""}> Show other IDs found (${S.patients.length-ncore})</label>
-      <span class="muted">${list.length} of ${ncore} patients</span></div>
+      <span class="muted">${list.length} shown · ${S.patients.filter(isActive).length} active patients</span></div>
     <div class="card scroll" style="flex:1">${S.patients.length ? `<table class="g"><thead><tr><th>Patient</th><th>ID</th><th>Sex</th><th class="num">Age</th><th>Status</th><th>Shift</th><th>Physician</th>
       <th>Last session</th><th class="num">Sessions</th><th class="num">Hb</th><th class="num">Kt/V</th><th class="num">Alb</th><th class="num">P</th><th class="num">K</th><th class="num">Docs</th><th>${MONTHS[+NOW_YM.slice(5)-1]} review</th></tr></thead><tbody>${rows}</tbody></table>`
       : `<div class="empty">Preparing the patient list (about a minute the first time). It appears here by itself — no need to refresh.</div>`}</div></div>`;
@@ -424,11 +456,65 @@ function renderCensus(){
   $("#fnotrev").onchange = e => { F.notrev = e.target.checked; render(); };
   // name suggestions while typing in the search box (current filters apply)
   let dl = document.getElementById("names"); if(!dl){ dl = document.createElement("datalist"); dl.id = "names"; document.body.appendChild(dl); $("#search").setAttribute("list", "names"); }
-  dl.innerHTML = S.patients.filter(p => p.core).slice(0, 3000).map(p => `<option value="${esc(p.name)}">${p.pid}</option>`).join("");
+  dl.innerHTML = S.patients.filter(p => p.core && p.master).map(p => `<option value="${esc(p.name)}">${p.pid}</option>`).join("");
   $("#fstray").onchange = e => { F.stray = e.target.checked; render(); };
   $("#main tbody") && ($("#main tbody").onclick = e => { const tr = e.target.closest("[data-p]"); if(tr) openChart(tr.dataset.p); });
 }
 
+/* ---------- home dashboard (start screen) ---------- */
+// dialysis groups: Sat/Mon/Wed and Sun/Tue/Thu (shift names in the Swidi DB start with Sat / Sun); Friday off
+const todayGroup = () => ({6:"Sat",1:"Sat",3:"Sat",0:"Sun",2:"Sun",4:"Sun"})[new Date().getDay()] || "";
+const SHORT = {"Hemoglobin":"Hb","Kt/V":"Kt/V","Albumin":"Alb","Phosphorus":"P","Potassium":"K"};
+const oorOf = p => Object.entries(p.labs||{}).map(([t,[d,v]]) => ({t, d, v, f:flag(t,v)})).filter(x => x.f);
+const daysSince = d => { if(!d) return 9999; const t = Date.parse(String(xlSerial(d) || d).slice(0,10)); return isNaN(t) ? 9999 : Math.floor((Date.now() - t) / 864e5); };
+const HOME = {doc:null};  // physician chosen on the home screen (remembered on this PC)
+function renderHome(){
+  if(!S.patients.length){ $("#main").innerHTML = `<div class="home"><div class="empty">Preparing the patient list (about a minute the first time). It appears here by itself.</div></div>`; return; }
+  if(HOME.doc === null) HOME.doc = lsGet("emr-home-doc");
+  const all = S.patients.filter(isActive);
+  const docs = [...new Set(all.map(p => p["Primary physician"]).filter(Boolean))].sort();
+  if(HOME.doc && !docs.includes(HOME.doc)) HOME.doc = "";
+  const act = all.filter(p => !HOME.doc || p["Primary physician"] === HOME.doc);
+  const grp = todayGroup(), today = grp ? act.filter(p => String(p.shift||"").startsWith(grp)) : [];
+  const oor = act.map(p => ({p, o:oorOf(p)})).filter(x => x.o.length).sort((a,b) => b.o.length - a.o.length || String(a.p.name).localeCompare(String(b.p.name)));
+  const notrev = act.filter(p => !S.rev[p.pid]).sort(SORTERS.name);
+  const away = act.filter(p => daysSince(p.last_tx) > 7).sort((a,b) => daysSince(b.last_tx) - daysSince(a.last_tx));
+  const chips = o => o.map(x => `<span class="lchip ${x.f}" title="${esc(x.t)} · ${fmtD(x.d)}">${SHORT[x.t]||esc(x.t)} ${n1(x.v)}</span>`).join(" ");
+  const row = (p, right) => `<div class="hrow" data-p="${p.pid}"><span class="nm"><b>${esc(p.name)}</b>${p.allergy ? ` <span class="pill hi" title="Allergy: ${esc(p.allergy)}">allergy</span>` : ""}
+    <div class="small muted">${p.pid} · ${esc(p.shift||"")}${HOME.doc ? "" : " · " + esc(p["Primary physician"]||"")}</div></span>${right ? `<span class="rt">${right}</span>` : ""}</div>`;
+  const LIM = 60, more = (n, what) => n > LIM ? `<div class="more"><button class="btn" data-go="${what}">Show all ${n} in the census</button></div>` : "";
+  const byShift = {}; for(const p of today) (byShift[p.shift] = byShift[p.shift] || []).push(p);
+  const todayHtml = !grp ? `<div class="empty">No dialysis today (Friday).</div>` : Object.keys(byShift).sort(shiftOrder).map(s =>
+    `<div class="hsub">${esc(s)} · ${byShift[s].length}</div>` + byShift[s].sort(SORTERS.name).map(p => row(p, chips(oorOf(p)))).join("")).join("") || `<div class="empty">No patients in today's group.</div>`;
+  const hr = new Date().getHours(), hi = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+  const dnow = new Date().toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long", year:"numeric"});
+  const mon = MONTH_FULL[new Date().getMonth()];
+  $("#main").innerHTML = `<div class="home">
+    <div class="hello"><h2>${hi}</h2><span class="muted">${dnow}${grp ? ` · today: <b>${grp === "Sat" ? "Sat / Mon / Wed" : "Sun / Tue / Thu"}</b> patients` : ""}</span>
+      <div class="chips"><button class="chip ${!HOME.doc?"on":""}" data-doc="">All physicians</button>${docs.map(d => `<button class="chip ${HOME.doc===d?"on":""}" data-doc="${esc(d)}">${esc(d)}</button>`).join("")}</div></div>
+    <div class="tiles">
+      <button class="tile" data-go="active"><div class="n">${act.length}</div><div class="l">Active patients</div></button>
+      <button class="tile t-ok" data-go="today"><div class="n">${today.length}</div><div class="l">On dialysis today</div></button>
+      <button class="tile t-hi" data-go="oor"><div class="n">${oor.length}</div><div class="l">Out-of-target labs (latest)</div></button>
+      <button class="tile t-warn" data-go="notrev"><div class="n">${notrev.length}</div><div class="l">Not reviewed in ${mon}</div></button>
+      <button class="tile t-warn" data-go="away"><div class="n">${away.length}</div><div class="l">No session for 7+ days</div></button>
+    </div>
+    <div class="hgrid">
+      <div class="hcard"><h3>Today's patients <span class="c">${today.length}</span></h3><div class="lst">${todayHtml}</div></div>
+      <div class="hcard"><h3>Out-of-target labs <span class="c">latest result · ${oor.length}</span></h3><div class="lst">${oor.slice(0, LIM).map(x => row(x.p, chips(x.o))).join("") || `<div class="empty">All latest labs in target.</div>`}${more(oor.length, "oor")}</div></div>
+      <div class="hcard"><h3>No session for 7+ days <span class="c">${away.length}</span></h3><div class="lst">${away.slice(0, LIM).map(p => row(p, `<span class="small muted" title="Last session">${p.last_tx ? fmtD(p.last_tx) : "never"}</span>`)).join("") || `<div class="empty">Everyone dialysed in the last week.</div>`}${more(away.length, "away")}</div></div>
+      <div class="hcard"><h3>Not reviewed in ${mon} <span class="c">${notrev.length}</span></h3><div class="lst">${notrev.slice(0, LIM).map(p => row(p)).join("") || `<div class="empty">All reviewed for ${mon}.</div>`}${more(notrev.length, "notrev")}</div></div>
+    </div></div>`;
+  $("#main .home").onclick = e => {
+    const c = e.target.closest("[data-doc]"); if(c){ HOME.doc = c.dataset.doc; lsSet("emr-home-doc", HOME.doc); return renderHome(); }
+    const g = e.target.closest("[data-go]");
+    if(g){ const w = g.dataset.go;
+      Object.assign(F, {status:"active", oor:w==="oor", notrev:w==="notrev", doc:HOME.doc, shift:"", stray:false,
+        sort:w==="today" ? "shift" : w==="away" ? "last" : "name"});
+      $("#search").value = ""; S.cur = "census"; return render(); }
+    const r = e.target.closest("[data-p]"); if(r) openChart(r.dataset.p);
+  };
+}
 
 /* ---------- prescriptions ---------- */
 S.rx = {};
@@ -2033,7 +2119,7 @@ function render(quiet){
   const pane = $("#pane") || $("#main .scroll");
   if(quiet && pane) scrollMemo[S.cur] = pane.scrollTop;
   renderTabs();
-  if(S.cur==="census") renderCensus(); else if(S.cur==="alborg") renderAlborg(); else if(S.cur==="wecare") renderWecare(); else if(S.cur==="setup") renderSetup();
+  if(S.cur==="home") renderHome(); else if(S.cur==="census") renderCensus(); else if(S.cur==="alborg") renderAlborg(); else if(S.cur==="wecare") renderWecare(); else if(S.cur==="setup") renderSetup();
   else if(S.cur==="hdf_all") renderClinic("hdf"); else if(S.cur==="bp_all") renderClinic("bp"); else if(S.cur==="sc_all") renderScorecard(); else renderChart(S.cur);
   const p2 = $("#pane") || $("#main .scroll");
   if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
