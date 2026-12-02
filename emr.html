@@ -114,7 +114,13 @@ table.g.lined th.l{text-align:left}
 #scwrap .card{overflow:visible!important}
 #scwrap table.g thead th{position:sticky;top:-12px;z-index:3;box-shadow:0 1px 0 var(--line)}
 table.sortable thead th{cursor:pointer;user-select:none}
-tr.scgrp td{background:var(--panel2)!important;padding-top:10px}
+tr.scgrp td{background:var(--panel2)!important;padding:9px 12px!important;font-size:15px;color:#fff;letter-spacing:.3px}
+tr.scgrp.g-moh td{background:#1f5fa8!important}
+tr.scgrp.g-dsqi td{background:#2e7d4f!important}
+tr.scgrp.g-hd td{background:#b26a00!important}
+tr.scgrp.g-hdf td{background:#6a3d9a!important}
+td.sctgt{font-size:15px;font-weight:600;white-space:nowrap}
+td.scres .pill{font-size:14px;font-weight:600;padding:2px 9px}
 tr.schidden td{color:var(--muted)}
 table.sortable thead th:hover{color:var(--accent)}
 table.sortable thead th[data-dir]::after{content:" ▼";font-size:10px}
@@ -1775,7 +1781,8 @@ function scUpload(){
     const f = inp.files[0]; if(!f) return;
     const b64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = bad; r.readAsDataURL(f); });
     try {
-      const res = await api("/api/scorecard/exclusions", {method:"POST", body:JSON.stringify({action:"upload", name:f.name, data:b64})});
+      const cur = S.sc && S.sc["m|" + (S.scMonth || "")], month = cur ? cur.data.month : (S.scMonth || null);
+      const res = await api("/api/scorecard/exclusions", {method:"POST", body:JSON.stringify({action:"upload", name:f.name, data:b64, month})});
       alert(`Exclusion log saved for ${monthName(res.month)} (printed ${fmtD(res.printed.slice(0, 10))}, ${res.patients} patients). The KPIs are calculated again.`);
       scRefresh(res.month);
     } catch(e){ alert("Not uploaded: " + e); }
@@ -1817,7 +1824,10 @@ function drawScExclusions(d){
     <div class="card" style="margin:0 0 12px;flex:none"><h3>Add an exclusion <span class="muted">counts in the KPIs at once until a newer N7 log for the month arrives – then the log decides; also enter it in N7</span></h3>
       <div class="b" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">
         <label class="small">Patient<br><input id="xe_p" list="xe_pl" placeholder="name or ID" style="min-width:240px"><datalist id="xe_pl">${[...pats].map(([p, n]) => `<option value="${esc(n)} (${p})">`).join("")}</datalist></label>
-        <label class="small">Exclusion (as in the N7 exclusion log)<br><select id="xe_o" style="max-width:520px"><option value="">– choose –</option>${[...new Set((h.options || []).map(o => o.type))].map(t => `<optgroup label="${esc(t)}">${(h.options || []).filter(o => o.type === t).map(o => `<option value="${esc(o.code)}">${esc(o.code)} – ${esc(o.text.replace(/^(VAC )?MOH Exclusions?\s*_?\s*/i, "").slice(0, 90))}</option>`).join("")}</optgroup>`).join("")}</select></label>
+        <label class="small">Exclusion (as in the N7 exclusion log)<br><select id="xe_o" style="max-width:420px"><option value="">– choose –</option>${[...new Set((h.options || []).map(o => o.type))].map(t => `<optgroup label="${esc(t)}">${(h.options || []).filter(o => o.type === t).map(o => `<option value="${esc(o.code)}">${esc(o.code)} – ${esc(o.text.replace(/^(VAC )?MOH Exclusions?\s*_?\s*/i, "").slice(0, 70))}</option>`).join("")}</optgroup>`).join("")}<optgroup label="Not in the list"><option value="__other">Other – type the N7 code and text</option></optgroup></select></label>
+        <label class="small" id="xe_gw" style="display:none">Type<br><select id="xe_g"><option value="bmd">BMD</option><option value="anemia">Anemia</option><option value="vac">VAC</option></select></label>
+        <label class="small">Code<br><input id="xe_c" placeholder="filled by the choice" style="width:150px" readonly></label>
+        <label class="small">Reason (N7 text)<br><input id="xe_t" placeholder="filled by the choice" style="min-width:280px"></label>
         <label class="small">Valid from<br><input id="xe_f" type="date" value="${d.month}-01"></label>
         <label class="small">Valid until<br><input id="xe_u" type="date"></label>
         <button class="btn" id="xe_add">Add exclusion</button></div></div>
@@ -1844,12 +1854,21 @@ function drawScExclusions(d){
   const post = (body, done) => api("/api/scorecard/exclusions", {method:"POST", body:JSON.stringify(body)}).then(done).catch(e => alert(String(e)));
   $$("#main [data-delup]").forEach(b => b.onclick = () => { if(confirm("Remove this uploaded log? The KPIs are calculated again without it.")) post({action:"delete_upload", id:b.dataset.delup}, () => scRefresh(d.month)); });
   $$("#main [data-delman]").forEach(b => b.onclick = () => { if(confirm("Remove this exclusion added in the EMR?")) post({action:"delete_manual", id:b.dataset.delman}, () => scRefresh(d.month)); });
+  $("#xe_o").onchange = () => {  // the choice fills the N7 code and text; 'Other' lets them be typed
+    const v = $("#xe_o").value, o = (h.options || []).find(o => o.code === v), other = v === "__other";
+    $("#xe_c").value = o ? o.code : ""; $("#xe_t").value = o ? o.text : "";
+    $("#xe_c").readOnly = !other; $("#xe_c").placeholder = other ? "N7 code" : "filled by the choice";
+    $("#xe_t").placeholder = other ? "e.g. referred for evaluation" : "filled by the choice";
+    $("#xe_gw").style.display = other ? "" : "none";
+    if(other) $("#xe_c").focus();
+  };
   $("#xe_add").onclick = () => {
     const v = $("#xe_p").value, m = v.match(/\b([12]\d{9})\b/) || [...pats].map(([p, n]) => n === v.trim() ? [p, p] : null).find(Boolean);
     if(!m) return alert("Choose the patient from the list (name and ID).");
-    const o = (h.options || []).find(o => o.code === $("#xe_o").value);
-    if(!o) return alert("Choose the exclusion from the list.");
-    post({action:"add", pid:m[1], code:o.code, text:o.text, from:$("#xe_f").value, until:$("#xe_u").value || null},
+    const other = $("#xe_o").value === "__other", code = $("#xe_c").value.trim(), text = $("#xe_t").value.trim();
+    if(!$("#xe_o").value) return alert("Choose the exclusion from the list.");
+    if(other && !code) return alert("Type the N7 exclusion code.");
+    post({action:"add", pid:m[1], code, text, kind: other ? $("#xe_g").value : null, from:$("#xe_f").value, until:$("#xe_u").value || null},
          () => scRefresh(d.month));
   };
 }
@@ -1860,7 +1879,7 @@ function excLogCard(d){
   const how = `Print the N7 <b>Active exclusions log</b> (selected patients: active current month) and press <b>Upload exclusion log</b> – the KPIs are calculated again at once. (A log saved in the shared folder with “exclusion” in its name is also used, after the next scan.) Single exclusions can be added under <b>Exclusions</b>.`;
   const rows = [
     need ? `<div><b class="H">Needed:</b> a log printed between <b>${fmtD(need.from)}</b> and <b>${fmtD(need.to)}</b> (start of the month to the end of the lab week) for the anemia (Hb, TSAT, ferritin), vascular access and DSQI KPIs.</div>`
-         : d.exclusion_log ? `<div>Anemia, vascular access and DSQI KPIs: ${L(d.exclusion_log)} – the log of the start of the month up to the lab week.</div>` : "",
+         : d.exclusion_log ? `<div>Anemia, vascular access and DSQI KPIs: ${L(d.exclusion_log)}${d.exclusion_log.late ? ` <span class="H">– printed ${d.exclusion_log.late === "before" ? "before the month" : "after the lab week"} and uploaded for this month: only its exclusions valid during the lab week are used</span>` : " – the log of the start of the month up to the lab week."}</div>` : "",
     needB ? `<div><b class="H">Needed:</b> any log printed in ${esc(monthName(d.month))} for the MOH bone KPIs (Ca, PO4, iPTH).</div>`
           : d.bmd_exclusion_log ? `<div>MOH bone KPIs (Ca, PO4, iPTH): ${L(d.bmd_exclusion_log)} – the newest log of the month. <span class="muted">Added BMD exclusions (e.g. non-compliance)? Save a new log and these KPIs update; until month end.</span></div>` : ""];
   return `<div class="card" style="margin:0 0 12px;flex:none;border-left:4px solid ${need || needB ? "var(--warn,#c80)" : "var(--line,#ccc)"};padding:10px 14px"><b>Exclusion logs</b>
@@ -1880,10 +1899,11 @@ function drawScorecard(d){
   // the month); the other exclusion KPIs follow the log printed from the 1st to the lab-week Sunday
   const usesLog = k => !!(k.exc || k.id === "d_cvcp");
   const wait = k => k.exc === "mbd" ? !!d.need_bmd_log : !!nolog && usesLog(k);
-  const body = groups.map(g => `<tr class="scgrp"><td colspan="${(cmp ? 8 : 6) + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + shown.filter(k => k.std === g).map(k => {
+  const grpCls = g => /hdf/i.test(g) ? "g-hdf" : /\bhd\b/i.test(g) ? "g-hd" : /dsqi/i.test(g) ? "g-dsqi" : /moh/i.test(g) ? "g-moh" : "";
+  const body = groups.map(g => `<tr class="scgrp ${grpCls(g)}"><td colspan="${(cmp ? 8 : 6) + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + shown.filter(k => k.std === g).map(k => {
       const e = k.emr, sc = k.sc, delta = e && sc && e.pct != null && sc.pct != null ? Math.round((e.pct - sc.pct) * 1000) / 10 : null;
       return `<tr class="click${k.hidden ? " schidden" : ""}" data-k="${k.id}"><td style="white-space:normal;min-width:300px;max-width:460px"><b>${esc(k.name)}</b>${k.hidden ? ' <span class="pill" title="black in the score card: not required now, kept for future use">not required</span>' : ""}${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}${k.desc ? `<div class="small muted" style="margin-top:2px;line-height:1.3">${esc(k.desc)}</div>` : ""}</td>
-        <td class="num">${tgt(k)}</td><td class="num" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, wait(k) ? null : e) : wait(k) ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}</td>
+        <td class="num sctgt">${tgt(k)}</td><td class="num scres" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, wait(k) ? null : e) : wait(k) ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}</td>
         ${cmp ? `<td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${k.off_month ? "" : sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
         <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>` : ""}
         <td class="num">${wait(k) ? "" : e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>

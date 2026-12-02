@@ -503,13 +503,14 @@ class Handler(BaseHTTPRequestHandler):
             act = body.get("action")
             try:
                 if act == "upload":
-                    res = SC.save_upload(str(body.get("name") or ""), base64.b64decode(body.get("data") or ""))
+                    res = SC.save_upload(str(body.get("name") or ""), base64.b64decode(body.get("data") or ""),
+                                         body.get("month"))
                 elif act == "delete_upload":
                     SC.delete_upload(body.get("id"))
                     res = {"ok": True}
                 elif act == "add":
                     res = SC.manual_add(body.get("pid"), body.get("code"), body.get("text"), body.get("from"),
-                                        body.get("until"))
+                                        body.get("until"), body.get("kind"))
                 elif act == "delete_manual":
                     SC.manual_delete(body.get("id"))
                     res = {"ok": True}

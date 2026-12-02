@@ -327,8 +327,23 @@ def compute(con, month):
     in_window = [l for l in cands if s_iso <= l["date"][:10] <= win_hi]
     in_month = [l for l in cands if s_iso <= l["date"][:10] <= e_iso]
     log, log_bmd = (in_window[-1] if in_window else None), (in_month[-1] if in_month else None)
+    late = None
+    if ups:
+        # uploads are a deliberate choice for THIS month (uploaded while it was selected), whatever their print date
+        # (e.g. the 29-10 log, unchanged since, uploaded for November). MOH bone: the newest of them. Anemia / VAC /
+        # DSQI: one printed in the window; else the one printed soonest after the lab week; else the newest printed
+        # before the month. Only exclusions valid during the lab week count (see 'valid' below).
+        log_bmd = ups[-1]
+        if log is None:
+            after = [l for l in ups if l["date"][:10] > win_hi]
+            before = [l for l in ups if l["date"][:10] < s_iso]
+            if after:
+                log, late = after[0], "after"
+            elif before:
+                log, late = before[-1], "before"
     need_log, need_bmd_log = log is None, log_bmd is None
-    info = lambda l: {"file": l["file"], "date": l["date"], "source": l["source"]} if l else None
+    info = lambda l: {"file": l["file"], "date": l["date"], "source": l["source"],
+                      "late": late if l is log else None} if l else None
     log_used, bmd_log_used = info(log), info(log_bmd)
     x_lo, x_hi = (lw[0].isoformat(), win_hi) if lw else (s_iso, e_iso)
     exc_rows = []  # the exclusions this month's KPIs use (the Exclusions view)
@@ -784,7 +799,7 @@ _log_cache = {}
 
 
 def _exc_type(e):
-    g = E.exclusion_groups(e)
+    g = set(LEGACY_KINDS[e["kind"]]) if e.get("kind") in LEGACY_KINDS else E.exclusion_groups(e)
     return " / ".join(n for k, n in (("anemia", "Anemia"), ("mbd", "BMD"), ("vac", "VAC")) if k in g) or "Other"
 
 
@@ -843,8 +858,9 @@ def share_logs(con):
     return out
 
 
-def save_upload(name, raw):
-    """Check and keep an uploaded N7 'Active exclusions log'; filed under the month of its 'Printed on' date."""
+def save_upload(name, raw, month=None):
+    """Check and keep an uploaded N7 'Active exclusions log' for the month selected in the KPI tab (else the month
+    of its 'Printed on' date). Its exclusions count for that month only where their valid dates say so."""
     ext = os.path.splitext(name or "")[1].lower()
     if ext not in (".xlsx", ".xlsm", ".xls"):
         raise ValueError("Upload the N7 exclusion log as an Excel file (.xlsx).")
@@ -861,15 +877,25 @@ def save_upload(name, raw):
             raise ValueError("No exclusions found in this file. Upload the N7 'Active exclusions log' export.")
         if not printed:
             raise ValueError("The 'Printed on' line at the top of the N7 export is missing - upload the file as N7 "
-                             "saved it (its print date decides which month and KPIs it is for).")
+                             "saved it (its print date decides which exclusions were active).")
         if not _full_log(rows):
             raise ValueError("This looks like part of a log only. Upload the full N7 'Active exclusions log' "
                              "(selected patients: active current month).")
-        month = printed[:7]
+        month = month if re.fullmatch(r"\d{4}-\d{2}", str(month or "")) else printed[:7]
         d = os.path.join(EXC_DIR, month)
         os.makedirs(d, exist_ok=True)
         safe = re.sub(r"[^\w .()-]", "_", os.path.basename(name))[:80]
-        os.replace(tmp, os.path.join(d, f"{dt.datetime.now():%Y%m%d-%H%M%S}__{safe}"))
+        same = None
+        for f in os.listdir(d):  # the same file uploaded again for this month: keep the copy already there
+            try:
+                with open(os.path.join(d, f), "rb") as old:
+                    if old.read() == raw:
+                        same = f
+                        break
+            except OSError:
+                pass
+        if not same:
+            os.replace(tmp, os.path.join(d, f"{dt.datetime.now():%Y%m%d-%H%M%S}__{safe}"))
         return {"month": month, "printed": printed, "file": safe, "patients": len({r["pid"] for r in rows})}
     finally:
         if os.path.exists(tmp):
@@ -942,7 +968,7 @@ def _manual_save(items):
     os.replace(tmp, MANUAL)
 
 
-def manual_add(pid, code, text, start, until=None):
+def manual_add(pid, code, text, start, until=None, kind=None):
     if not E.ID_RE.fullmatch(str(pid or "")):
         raise ValueError("Choose a patient.")
     code = str(code or "").strip().upper()[:40]
@@ -956,6 +982,8 @@ def manual_add(pid, code, text, start, until=None):
     item = {"id": f"m{dt.datetime.now():%Y%m%d%H%M%S%f}", "pid": str(pid), "code": code,
             "text": str(text or "").strip()[:300], "from": start, "until": until,
             "added": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    if kind in LEGACY_KINDS:  # 'Other - not in the list': the type chosen for it decides
+        item["kind"] = kind
     if not row_groups(item):
         raise ValueError("This code is not an anemia, BMD or VAC exclusion.")
     items = manual_list()
