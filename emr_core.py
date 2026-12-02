@@ -612,6 +612,11 @@ MED_FORMS = {
     "hd_med": ["patientnameid", "txstatus", "medication", "doseandroute", "schedule"],
     "home_med": ["patientnameid", "txstatus", "medication", "morningnooneveningnight", "comments", "entrydate"],
 }
+# The plain N7 'Lab outcomes' export (owner rule): the lab fallback for clinics without N7 Result workbooks takes
+# ONLY sheets with exactly these columns ('Lab date | ID | Name | Status | Present since | Lab name | Value |
+# Output', with or without the 'Printed on / Lab outcomes' banner above). Doctors' review sheets, PTH plans and
+# other files that happen to hold lab columns are never a lab source.
+N7_LAB_FORM = ["labdate", "id", "name", "status", "presentsince", "labname", "value", "output"]
 
 
 def parse_sheet(sheet, rows, sink):
@@ -738,6 +743,8 @@ def emit(pid, kind, c, raw, full, section, sink):
             return
         test, v = fix_lab(test, num(c.get("value")))
         rec = {"v": v, "t": g("output") or g("value"), "src": "repeat" if rep else "lab"}
+        if list(raw) == N7_LAB_FORM:
+            rec["n7x"] = 1  # the exact N7 'Lab outcomes' export (see N7_LAB_FORM)
         reg = to_date(raw.get("registeredon"))  # Al Borg: order date - used to find the real sample date
         if reg:
             rec["reg"] = reg
@@ -1290,6 +1297,11 @@ class Scanner:
             con.execute(f"UPDATE files SET mtime=0 WHERE ext IN ({','.join('?' * len(SHEET_EXT))})", sorted(SHEET_EXT))
             con.execute("INSERT OR REPLACE INTO meta VALUES('parser', ?)", (PARSER_VERSION,))
             con.commit()
+        if not con.execute("SELECT v FROM meta WHERE k='n7x'").fetchone():
+            # one-off: re-read only the files that hold labs, so the exact N7 'Lab outcomes' export gets its flag
+            con.execute("UPDATE files SET mtime=0 WHERE ',' || kinds || ',' LIKE '%,lab,%'")
+            con.execute("INSERT OR REPLACE INTO meta VALUES('n7x', '1')")
+            con.commit()
         known = {r[0]: r[1:] for r in con.execute("SELECT path, id, size, mtime, status, tries FROM files")}
         gone = [v[0] for p, v in known.items() if p not in found]
         changed = False
@@ -1810,8 +1822,8 @@ def lab_tier(path, j, alborg=None):
         return 0
     if src in ("lab", "repeat") and _in_lab_dirs(path):  # the clinic's own lab captures (wizard: lab folder)
         return 0
-    if src == "lab" and _cfg().get("lab_n7_extract") and str(_canon_by_path.get(path) or "").startswith("Lab-Output"):
-        return 0.5  # the plain N7 lab export, for clinics without N7 Result workbooks
+    if src == "lab" and j.get("n7x") and _cfg().get("lab_n7_extract"):
+        return 0.5  # the plain N7 'Lab outcomes' export (exact form only), for clinics without N7 Result workbooks
     return None
 
 
@@ -1820,6 +1832,34 @@ def source_rank(path):
     if is_n7_result(path):
         return 0
     return 1 if re.search(r"score ?card", os.path.basename(path or ""), re.I) else 2
+
+
+_n7x_latest = [0.0, {}]
+
+
+def n7x_latest():
+    """month -> file id of the LATEST N7 'Lab outcomes' export for that month (owner rule: other clinics' KPIs
+    and chart use only their last extract, never a mix of older files): the one whose results reach furthest
+    into the month, then the one with more patients (a filtered copy saved later does not win), then the newest
+    print / save. Clinic-wide, re-worked out at most every 10 min, only when the N7 export is a lab source."""
+    if not _cfg().get("lab_n7_extract"):
+        return {}
+    if time.time() - _n7x_latest[0] > 600:
+        best = {}
+        con = connect()
+        try:
+            for fid, m, last, n, xd, mt in con.execute(
+                    """SELECT r.file_id, substr(r.date, 1, 7), max(r.date), count(DISTINCT r.pid), f.extract_date, f.mtime
+                       FROM records r INDEXED BY ix_rec_kind JOIN files f ON f.id = r.file_id
+                       WHERE r.kind = 'lab' AND r.data LIKE '%"n7x"%' AND f.status IN ('ok', 'copy')
+                       GROUP BY r.file_id, substr(r.date, 1, 7)"""):
+                k = (last or "", n, xd or "", mt or 0)
+                if m not in best or k > best[m][0]:
+                    best[m] = (k, fid)
+        finally:
+            con.close()
+        _n7x_latest[:] = [time.time(), {m: fid for m, (_, fid) in best.items()}]
+    return _n7x_latest[1]
 
 
 def pick_labs(rows):
@@ -1840,9 +1880,13 @@ def pick_labs(rows):
         t = lab_tier(r[4], r[2], alborg)
         if t is None or (r[0] >= cut and t != 2):
             continue
-        tiers.setdefault((r[1], r[0][:7]), {}).setdefault(t, []).append(r)
+        if t == 0.5 and n7x_latest().get(r[0][:7]) != r[3]:
+            continue  # the N7 export: only the month's latest extract counts
+        # before and after the Al Borg cut-off compete separately: in the switch-over month the N7 values of the
+        # first weeks must not push out the Al Borg results (late repeats) that come after the cut-off
+        tiers.setdefault((r[1], r[0][:7], r[0] >= cut), {}).setdefault(t, []).append(r)
     out = []
-    for (test, month), by_t in tiers.items():
+    for (test, month, _), by_t in tiers.items():
         t = min(by_t)
         rs = by_t[t]
         if t == 1:  # score card: one value for the month, from the newest card

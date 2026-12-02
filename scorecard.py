@@ -14,7 +14,7 @@ Rules (owner, 2026-12-01), modelled on 'Score card 2026 - mode_current.xlsx' she
   * MAP / IDWG (owner rules): DSQI post-MAP = every session of the month of the >90-day patients who attended
     the lab week; MOH MAP = each patient's average post-MAP over their lab-week sessions only; MOH IDWG = each
     patient's average IDWG over their lab-week sessions, IDWG = (pre-weight - post-weight of the PREVIOUS
-    session) / dry weight x 100 (the first lab-week session uses the session before the lab week).
+    session) / that previous post-weight x 100, as the MOH External report (the first lab-week session uses the session before the lab week).
   * An exclusion only removes a patient who is OUT of target (in-target excluded patients still count),
     except vascular-access KPIs, where VAC-excluded patients leave the denominator (MOH wording).
   * The score card column for a past month applies the same rules to the values in that month's score card
@@ -105,7 +105,7 @@ DESC = {
     "m_tsat": "Patients >90 days with TSAT 20–40 % ÷ all >90-day patients with a lab-week TSAT (anemia exclusion removes out-of-range only).",
     "m_ferr": "Patients >90 days with ferritin 200–600 ng/ml ÷ all >90-day patients with a lab-week ferritin (anemia exclusion removes out-of-range only).",
     "m_ktv": "Patients >90 days with Kt/V ≥ 1.4 ÷ all >90-day patients with a lab-week Kt/V.",
-    "m_idwg": "Patients >90 days whose average IDWG over their lab-week sessions is < 4 %. IDWG = (pre-weight − post-weight of the previous session) ÷ dry weight × 100; the first lab-week session uses the last session before the lab week.",
+    "m_idwg": "Patients >90 days whose average IDWG over their lab-week sessions is < 4 %. IDWG = (pre-weight − post-weight of the previous session) ÷ post-weight of the previous session × 100 (as the MOH External report); the first lab-week session uses the last session before the lab week.",
     "m_map": "Patients >90 days whose average post-dialysis MAP over their lab-week sessions is ≤ 105 mmHg. MAP = (systolic + 2 × diastolic) ÷ 3.",
     "m_avf": "Patients >90 days whose primary access (newest Access Grading / Access-on-Machine) is an AVF or AVG ÷ all >90-day patients, VAC-excluded patients left out.",
     "m_cca": "Patients >180 days with corrected Ca 8.42–10 mg/dl ÷ all >180-day patients with a result (BMD exclusion removes out-of-range only).",
@@ -314,29 +314,29 @@ def compute(con, month):
         if "Calcium (Corrected)" not in vv and vv.get("Calcium") is not None and vv.get("Albumin") is not None:
             vv["Calcium (Corrected)"] = corr(vv["Calcium"], vv["Albumin"])
 
-    # --- exclusions: the month's own exclusion log - the first full N7 exclusion log saved after the lab week
-    # (Sept 2026: exclusion_16-sept, Oct: active exclusion log 12-10, Nov: exclusion log v1 16-11 - each matches
-    # that month's score card 'Hb exc' / 'PTH exc' columns); none in the month -> the newest log before it ---
+    # --- exclusions: the month's own N7 'Active exclusions log' (see the owner rule below) ---
     logs = con.execute("""SELECT id, path, extract_date FROM files WHERE kinds LIKE '%exclusion%' AND nrec > 20
                           AND lower(path) LIKE '%exclusion%' AND lower(path) NOT LIKE '%score%'
                           AND extract_date <= ? ORDER BY extract_date, mtime""", (e_iso,)).fetchall()
     usable = [l for l in logs if con.execute(
         f"SELECT count(*) FROM records WHERE kind='exclusion' AND file_id=? AND pid IN ({ph})", (l[0], *pids)).fetchone()[0] >= 10]
-    # the latest full log saved in the week AFTER the lab week (Mon-Sun); none -> the first one after that week;
-    # none -> the newest log before (Sept 2026: 16-9; Oct: 12-10; Nov: 14-11 is empty -> 16-11)
-    nxt_lo = (lw[1] + dt.timedelta(days=1)).isoformat() if lw else None
-    nxt_hi = (lw[1] + dt.timedelta(days=7)).isoformat() if lw else None
-    week_after = [l for l in usable if nxt_lo and nxt_lo <= (l[2] or "")[:10] <= nxt_hi]
-    later = [l for l in usable if nxt_hi and (l[2] or "")[:10] > nxt_hi]
-    log = week_after[-1] if week_after else (later[0] if later else (usable[-1] if usable else None))
+    # owner rule 2026-12-02: the month's exclusion log is the N7 'Active exclusions log' printed at the beginning of
+    # the month, from the 1st up to the lab-week Sunday (the latest one in that window), and the exclusions valid
+    # during the lab week count. No such log -> the month's KPIs are NOT shown: the tab asks for that extract first,
+    # so a result never stands on the wrong exclusions.
+    win_hi = lw[1].isoformat() if lw else e_iso
+    in_window = [l for l in usable if s_iso <= (l[2] or "")[:10] <= win_hi]
+    log = in_window[-1] if in_window else None
+    need_log = log is None
     log_used = {"file": os.path.basename(log[1]), "date": log[2]} if log else None
+    x_lo, x_hi = (lw[0].isoformat(), win_hi) if lw else (s_iso, e_iso)
     for p, data, path in con.execute(
             f"SELECT r.pid, r.data, f.path FROM records r JOIN files f ON f.id=r.file_id "
             f"WHERE r.kind='exclusion' AND r.pid IN ({ph})", pids):
-        if log and path != log[1]:
+        if not log or path != log[1]:
             continue
         e = json.loads(data)
-        if (e.get("from") or "") <= e_iso and (not e.get("until") or e["until"] in ("None", "") or e["until"] >= s_iso):
+        if (e.get("from") or "") <= x_hi and (not e.get("until") or e["until"] in ("None", "") or e["until"] >= x_lo):
             g = E.exclusion_groups(e)
             txt = f"{e.get('code') or ''} {e.get('text') or ''}".lower()
             if "parathyroidectomy" in txt and re.search(r"perform|done|post", txt):
@@ -344,14 +344,6 @@ def compute(con, month):
             if re.search(r"exclusion_?0*10\b", txt) or "haemoglobin above 12" in txt or "hemoglobin above 12" in txt:
                 g.add("dv010")  # DVEXCLUSION_010: Hb > 12 without ESA - the only exclusion DaVita applies to anemia KPIs
             pop[p]["excl"].update(g)
-    for p, r in (master.items() if not log else ()):  # Swidi DB exclusion columns only when no log exists
-        if p in pop:
-            if str(r.get("MBD_ex_DMT") or r.get("my exclusion") or "").strip() not in ("", "0"):
-                pop[p]["excl"].add("mbd")
-            if str(r.get("HB_ex") or "").strip() not in ("", "0"):
-                pop[p]["excl"].add("anemia")
-            if str(r.get("VAC_DMT") or "").strip() not in ("", "0"):
-                pop[p]["excl"].add("vac")
 
     # --- the month's sessions: modality, post-MAP, IDWG, convection volume ---
     srows = {}
@@ -369,14 +361,15 @@ def compute(con, month):
         P = pop[p]
         P["sessions"] = ss
         P["lw_sess"] = [s for s in ss if lw_lo <= s["date"][:10] <= lw_hi]
-        # IDWG per lab-week session = (pre-weight - post-weight of the previous session) / dry weight x 100
+        # IDWG per lab-week session = (pre-weight - post-weight of the previous session) / that previous
+        # post-weight x 100 - as the official MOH External report (165/178 patients match; / dry weight: 115)
         idwg = []
         for i, s in enumerate(every):
             if not (lw_lo <= s["date"][:10] <= lw_hi) or i == 0:
                 continue
-            pre, prev_post, dry = E.num(s.get("pre_wt")), E.num(every[i - 1].get("post_wt")), E.num(s.get("dry_wt"))
-            if pre is not None and prev_post is not None and dry:
-                idwg.append((pre - prev_post) / dry * 100)
+            pre, prev_post = E.num(s.get("pre_wt")), E.num(every[i - 1].get("post_wt"))
+            if pre is not None and prev_post:
+                idwg.append((pre - prev_post) / prev_post * 100)
         P["lw_idwg"] = idwg
         on_draw = [s for s in ss if P.get("draw") and s["date"][:10] == P["draw"]]
         basis = on_draw[:1] or P["lw_sess"] or ss  # mode at the time of the labs, as the score card
@@ -432,8 +425,13 @@ def compute(con, month):
     repeat_candidates(con, out, month)
     bmd = bmd_exclusion_plan(out, pop, lw_pids)
     lw_out = [lw[0].isoformat(), lw[1].isoformat()] if lw else None
+    off = official_moh(con, month)  # past months: the official MOH report's own result is the one shown
+    for k in out:
+        if off and k["id"] in off["kpis"]:
+            k["official"] = {**off["kpis"][k["id"]], "file": off["file"]}
     return {"month": month, "lab_week": lw_out, "kpis": out, "patients": len(pop), "bmd_plan": bmd,
-            "exclusion_log": log_used,
+            "exclusion_log": log_used, "official_file": off["file"] if off else None,
+            "need_exclusion_log": {"from": s_iso, "to": win_hi} if need_log else None,
             "over90": sum(1 for P in pop.values() if P["days"] > 90),
             "over180": sum(1 for P in pop.values() if P["days"] > 180),
             "in_lab_week": len(lw_pids), "has_scorecard": any(P["sc"] for P in pop.values()),
@@ -453,9 +451,14 @@ def _calc(rule, pts, sc):
             v = P["sc"].get(rule["test"]) if sc else (P[src].get(rule["test"]) or (None, None))[0]
             row["v"], row["state"] = v, _state(rule, v, P["excl"])
         elif k in ("map_avg", "idwg"):
-            xs = [s["m"]["map_post"] for s in P["lw_sess"] if s["m"].get("map_post") is not None] if k == "map_avg" \
-                else P["lw_idwg"]
-            v = round(sum(xs) / len(xs), 1) if xs else None
+            # as the official MOH External report (checked per patient, Nov 2026): MAP = each lab-week session's
+            # post-MAP cut to a whole number, averaged, cut again; IDWG average cut to one decimal
+            if k == "map_avg":
+                xs = [math.floor(s["m"]["map_post"]) for s in P["lw_sess"] if s["m"].get("map_post") is not None]
+                v = math.floor(sum(xs) / len(xs)) if xs else None
+            else:
+                xs = P["lw_idwg"]
+                v = math.floor(sum(xs) / len(xs) * 10) / 10 if xs else None
             ok = v is not None and (v <= rule["hi"] if k == "map_avg" else v < rule["hi"])
             row["v"], row["state"] = v, ("missing" if v is None else "in" if ok else "out")
         elif k == "map_sessions":
@@ -646,9 +649,61 @@ def bmd_exclusion_plan(kpis, pop, lw_pids):
             "reached": all(met(k) for k in sim) if sim else True}
 
 
+# --- the official MOH External report ('Clinic_KPIs_MOH' sheet), owner rule 2026-12-02: for a month that has one,
+# the KPI tab shows the report's own MOH results; months without one (the current month) are calculated
+# (from 19-11-2026 on from the Al Borg labs). The report's row label -> our KPI id (first match wins).
+OFFICIAL_ROWS = [("kt/v", "m_ktv"), ("interdialytic weight gain", "m_idwg"), ("mean arterial pressure", "m_map"),
+                 ("hemoglobin", "m_hb"), ("tsat", "m_tsat"), ("ferritin", "m_ferr"), ("corrected calcium", "m_cca"),
+                 ("phosphorus", "m_po4"), ("ipth", "m_pth"), ("albumin", "m_alb"), ("total (avf & avg)", "m_avf")]
+_official_cache = {}
+
+
+def _read_official(path):
+    """(month 'YYYY-MM', {kpi id: {'pct', 'label'}}) of one MOH External report, or None. Read-only."""
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        if "Clinic_KPIs_MOH" not in wb.sheetnames:
+            return None
+        rows = list(wb["Clinic_KPIs_MOH"].iter_rows(max_row=60, max_col=3, values_only=True))
+    finally:
+        wb.close()
+    when = rows[0][1] if rows and len(rows[0]) > 1 else None
+    if not hasattr(when, "year"):
+        return None
+    kpis = {}
+    for r in rows[1:]:
+        label, v = str(r[0] or "").strip(), r[1] if len(r) > 1 else None
+        if not label or not isinstance(v, (int, float)) or isinstance(v, bool) or not 0 <= v <= 1:
+            continue
+        kid = next((k for key, k in OFFICIAL_ROWS if key in label.lower()), None)
+        if kid and kid not in kpis:
+            kpis[kid] = {"pct": float(v), "label": label}
+    return f"{when.year}-{when.month:02d}", kpis
+
+
+def official_moh(con, month):
+    """The newest MOH External report on the share for this month: {'file', 'kpis'}, or None."""
+    best = None
+    for path, mtime in con.execute("SELECT path, mtime FROM files WHERE status IN ('ok','copy') AND ext IN ('.xlsx','.xlsm') "
+                                   "AND lower(path) LIKE '%external report%'"):
+        key = (path, mtime)
+        if key not in _official_cache:
+            try:
+                _official_cache[key] = _read_official(path)
+            except Exception:  # open in Excel / unreadable: try again next time
+                continue
+        got = _official_cache[key]
+        if got and got[0] == month and got[1] and (best is None or mtime > best[0]):
+            best = (mtime, path, got[1])
+    return {"file": os.path.basename(best[1]), "kpis": best[2]} if best else None
+
+
 def summary(result):
     """The month without patient lists (for the multi-month trend)."""
     return {"month": result["month"], "lab_week": result["lab_week"], "has_scorecard": result.get("has_scorecard"),
+            "need_exclusion_log": result.get("need_exclusion_log"),
             "kpis": {k["id"]: {"emr": {x: k["emr"][x] for x in ("n", "in", "pct", "met")},
-                               **({"sc": {x: k["sc"][x] for x in ("n", "in", "pct", "met")}} if "sc" in k else {})}
+                               **({"sc": {x: k["sc"][x] for x in ("n", "in", "pct", "met")}} if "sc" in k else {}),
+                               **({"official": k["official"]} if "official" in k else {})}
                      for k in result["kpis"]}}

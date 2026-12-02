@@ -1437,7 +1437,7 @@ function renderSetup(){
   if(st === 3) body = `<h3>Where are the lab captures saved?</h3><p class="small muted">The folder(s) where the team saves lab captures (the monthly lab Excel files). Any sheet there with patient IDs and lab columns (Hb, PO4, K, Albumin… or "Lab name" + "Value") is read as lab results. Other sheets on the share (trackers, review lists) are never used for labs.</p>
     <div>${d.lab_dirs.length ? d.lab_dirs.map((r, i) => `<div style="margin:4px 0">${path(r)} <a href="#" data-sudel="lab_dirs|${i}">remove</a></div>`).join("") : path("", "No lab folder chosen yet")}</div>
     <button class="btn" data-su="pick_lab" style="margin-top:8px">Add lab captures folder…</button>
-    <div style="margin-top:12px"><label><input type="checkbox" id="su_n7x" ${d.lab_n7_extract?"checked":""}> Also use N7 lab exports ("Lab output" / all labs) found on the share</label></div>
+    <div style="margin-top:12px"><label><input type="checkbox" id="su_n7x" ${d.lab_n7_extract?"checked":""}> Also use the N7 "Lab outcomes" export found on the share (only its exact columns: Lab date, ID, Name, Status, Present since, Lab name, Value, Output)</label></div>
     <div style="margin-top:12px">Score cards folder (optional): ${path(d.score_cards_dir, "none")} <button class="btn" data-su="pick_sc">Choose…</button>${d.score_cards_dir ? ` <a href="#" data-su="clear_sc">remove</a>` : ""}</div>`;
   if(st === 4) body = `<h3>WeCare (optional)</h3><p class="small muted">To show each patient's WeCare requests (VAC referrals, approvals, reports, exclusions), sign in with your own WeCare login (Local Authentication). It is saved encrypted on this PC only. You can skip this and do it later in the WeCare tab.</p>
     <div>WeCare address: <input id="su_wurl" value="${esc(d.wecare_url||"")}" style="width:300px" placeholder="http://server:port"> <span class="small muted">just the server – any page after it is dropped</span></div>
@@ -1747,6 +1747,12 @@ function renderScorecard(){
 }
 const scPct = x => x && x.pct != null ? (Math.round(x.pct * 1000) / 10) + "%" : "–";
 const scCls = (k, x) => !x || x.pct == null || k.target == null ? "" : x.met ? "ok" : "hi";
+// a month with an official MOH External report: its own result is shown, the EMR's calculation underneath
+function offCell(k, o, e, small){
+  const met = k.target == null ? null : (k.better === "down" ? o.pct <= k.target : o.pct >= k.target);
+  return `<span class="pill ${met == null ? "" : met ? "ok" : "hi"}" title="Official MOH report: ${esc(o.label || "")} · ${esc(o.file || "")}">${scPct(o)}</span>${small ? "" : ` <span class="small muted">MOH report</span>`}`
+    + (e && e.pct != null ? `<div class="small muted" title="calculated by the EMR from the labs it holds">calc ${scPct(e)}</div>` : "");
+}
 function scCell(k, x, small){
   if(!x || x.pct == null) return `<span class="muted">–</span>`;
   return `<span class="pill ${scCls(k, x)}" title="${x.in} of ${x.n}">${scPct(x)}</span>${small ? "" : ` <span class="small muted">${x.in}/${x.n}</span>`}`;
@@ -1758,15 +1764,16 @@ function drawScorecard(d){
   const groups = [...new Set(shown.map(k => k.std))];
   const tgt = k => k.target == null ? "–" : (k.better === "down" ? "≤ " : "≥ ") + Math.round(k.target * 1000) / 10 + "%";
   const cmp = !!S.scCompare;  // score card side-by-side: hidden unless switched on
+  const nolog = d.need_exclusion_log;  // owner rule: no result before the month's exclusion log is in the EMR
   const body = groups.map(g => `<tr class="scgrp"><td colspan="${(cmp ? 8 : 6) + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + shown.filter(k => k.std === g).map(k => {
       const e = k.emr, sc = k.sc, delta = e && sc && e.pct != null && sc.pct != null ? Math.round((e.pct - sc.pct) * 1000) / 10 : null;
       return `<tr class="click${k.hidden ? " schidden" : ""}" data-k="${k.id}"><td style="white-space:normal;min-width:300px;max-width:460px"><b>${esc(k.name)}</b>${k.hidden ? ' <span class="pill" title="black in the score card: not required now, kept for future use">not required</span>' : ""}${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}${k.desc ? `<div class="small muted" style="margin-top:2px;line-height:1.3">${esc(k.desc)}</div>` : ""}</td>
-        <td class="num">${tgt(k)}</td><td class="num" data-v="${e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : scCell(k, e)}</td>
+        <td class="num">${tgt(k)}</td><td class="num" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, nolog ? null : e) : nolog ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}</td>
         ${cmp ? `<td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${k.off_month ? "" : sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
         <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>` : ""}
-        <td class="num">${e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
-        <td class="num">${e.missing || ""}</td><td class="num">${e.excluded || ""}</td>
-        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.emr && x.emr.pct != null ? x.emr.pct : ""}">${scCell(k, x.emr, 1)}${cmp && x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
+        <td class="num">${nolog ? "" : e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
+        <td class="num">${nolog ? "" : e.missing || ""}</td><td class="num">${nolog ? "" : e.excluded || ""}</td>
+        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.official ? x.official.pct : x.emr && x.emr.pct != null ? x.emr.pct : ""}">${x.official ? offCell(k, x.official, null, 1) : t.need_exclusion_log ? '<span class="muted small" title="no exclusion log for that month">no exc. log</span>' : scCell(k, x.emr, 1)}${cmp && x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
   const nl = d.not_in_lab_week || [];
   $("#main").innerHTML = `<div class="clinicwrap census" id="scwrap" style="overflow-y:auto">
     <div class="bar"><h2>KPI <span class="muted small">${monthName(d.month)}${d.lab_week ? ` · lab week ${fmtD(d.lab_week[0])} – ${fmtD(d.lab_week[1])}` : " · no lab week found"}</span></h2>
@@ -1774,7 +1781,9 @@ function drawScorecard(d){
       <button class="btn" onclick="window.print()">Print</button>
       ${nHidden ? `<label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" class="scshowall" ${S.scShowAll ? "checked" : ""}> Show ${nHidden} not-required KPIs</label>` : ""}
       <label class="small muted" style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Show the score card workbook's own result beside each KPI (for checking only)"><input type="checkbox" class="sccompare" ${cmp ? "checked" : ""}> Compare with score card</label></div>
-    <div class="small muted" style="margin:0 0 10px">Swidi DB patients only · days in clinic counted from the 1st of the month: &gt;90 days (&gt;180 for MOH corrected Ca, phosphorus, iPTH, albumin) · a patient counts only if their labs were drawn in the lab week (Mon–Sun) · value = post repeat: results from the start of the lab week to month end, a later repeat replaces the lab-week result (iPTH: same window over the last 3 months) · an exclusion removes a patient only when out of target · results are calculated from the N7 / Al Borg labs in the EMR.</div>
+    <div class="small muted" style="margin:0 0 10px">Swidi DB patients only · days in clinic counted from the 1st of the month: &gt;90 days (&gt;180 for MOH corrected Ca, phosphorus, iPTH, albumin) · a patient counts only if their labs were drawn in the lab week (Mon–Sun) · value = post repeat: results from the start of the lab week to month end, a later repeat replaces the lab-week result (iPTH: same window over the last 3 months) · an exclusion removes a patient only when out of target · results are calculated from the N7 / Al Borg labs in the EMR${d.official_file ? ` · <b>MOH KPIs: the official MOH report's own results</b> (${esc(d.official_file)}), the EMR's calculation shown under each` : ""}; previous months show the official MOH report result where one exists.</div>
+    ${nolog ? `<div class="card" style="margin:0 0 12px;flex:none;border-left:4px solid var(--warn,#c80);padding:10px 14px"><b>Exclusion log needed before the ${esc(monthName(d.month))} KPIs can be calculated.</b>
+      <div class="small" style="margin-top:4px">Print the N7 <b>Active exclusions log</b> (selected patients: active current month) between <b>${fmtD(nolog.from)}</b> and <b>${fmtD(nolog.to)}</b> (the start of the month up to the end of the lab week) and save it in the shared folder with “exclusion” in its name. Once it is scanned (or press <b>Scan now</b>), the results appear here.${d.official_file ? " The official MOH report results are shown meanwhile." : ""}</div></div>` : ""}
     <div class="antiles" style="margin:0 0 12px">
       ${clinicTile("Swidi DB patients", d.patients, "in the clinic this month")}
       ${clinicTile("> 90 days", d.over90 ?? "–", "from the 1st of the month")}
@@ -1785,14 +1794,14 @@ function drawScorecard(d){
     <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:visible"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right" + (cmp ? " (sc = score card)" : "") : " · loading previous months…"}</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>${cmp ? "Calculated" : "Result"}</th>${cmp ? `<th>Score card</th><th title="Calculated % minus score card %, in percentage points (not patients)">Δ % points<br><span class="small muted">calc − score card</span></th>` : ""}<th>Needed to target</th><th>Missing</th><th>Excluded</th>
         ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
-    ${bmdCard(d)}
+    ${nolog ? "" : bmdCard(d)}
     <div id="scdetail"></div>
     ${nl.length ? `<details class="card" style="margin-top:12px"><summary class="b" style="cursor:pointer"><b>&gt; 90 days but no labs in the lab week</b> <span class="muted">${nl.length} · not counted in any lab KPI</span></summary>
       <div class="b">${nl.map(p => `<div class="small" data-p="${p.pid}" style="padding:2px 0;cursor:pointer">${esc(p.name)} <span class="muted">· ${p.days} days</span></div>`).join("")}</div></details>` : ""}
   </div>`;
   const w = $("#main .clinicwrap");
   w.onclick = e => { if(e.target.closest("thead")) return;
-    const tr2 = e.target.closest("tr[data-k]"); if(tr2){ S.scKpi = tr2.dataset.k; drawScDetail(d); return; }
+    const tr2 = e.target.closest("tr[data-k]"); if(tr2 && nolog) return; if(tr2){ S.scKpi = tr2.dataset.k; drawScDetail(d); return; }
     if(e.target.closest("#scdetail")) return;
     const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
   $("#main .scmonth").onchange = ev => { S.scMonth = ev.target.value; S.scKpi = null; renderScorecard(); };
