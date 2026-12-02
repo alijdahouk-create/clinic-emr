@@ -508,6 +508,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif act == "delete_upload":
                     SC.delete_upload(body.get("id"))
                     res = {"ok": True}
+                elif act == "upload_modes":  # the patients' HD / HDF mode in the month's lab week
+                    res = SC.save_mode_upload(str(body.get("name") or ""), base64.b64decode(body.get("data") or ""),
+                                              body.get("month"))
+                elif act == "delete_modes":
+                    SC.delete_mode_upload(body.get("month"))
+                    res = {"ok": True}
                 elif act == "add":
                     res = SC.manual_add(body.get("pid"), body.get("code"), body.get("text"), body.get("from"),
                                         body.get("until"), body.get("kind"))

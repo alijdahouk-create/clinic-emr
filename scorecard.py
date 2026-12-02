@@ -12,9 +12,10 @@ Rules (owner, 2026-12-01), modelled on 'Score card 2026 - mode_current.xlsx' she
     only up to the SUNDAY of the lab week. iPTH is quarterly (reported Mar / Jun / Sep / Dec): the same window
     in each of the last 3 months, latest result wins.
   * MAP / IDWG (owner rules): DSQI post-MAP = every session of the month of the >90-day patients who attended
-    the lab week; MOH MAP = each patient's average post-MAP over their lab-week sessions only; MOH IDWG = each
-    patient's average IDWG over their lab-week sessions, IDWG = (pre-weight - post-weight of the PREVIOUS
-    session) / that previous post-weight x 100, as the MOH External report (the first lab-week session uses the session before the lab week).
+    the lab week; MOH MAP = each lab-week attender's average post-MAP over all sessions of the month; MOH IDWG = each
+    patient's average IDWG over their first 3 lab-week sessions, IDWG = (pre-weight - post-weight of the PREVIOUS
+    session) / dry weight of the session itself x 100 (the first lab-week session uses the session before the lab
+    week); average < 4 % in target, 4 % or more out.
   * An exclusion only removes a patient who is OUT of target (in-target excluded patients still count),
     except vascular-access KPIs, where VAC-excluded patients leave the denominator (MOH wording).
   * The score card column for a past month applies the same rules to the values in that month's score card
@@ -43,8 +44,6 @@ RULES = [
     # ---- MOH ----
     R(id="m_hb", std="MOH", name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="anemia", target=.85,
       den="all"),  # X8
-    R(id="m_tsat", std="MOH", name="TSAT 20–40 %", test="Transferrin Saturation", lo=20, hi=40, exc="anemia"),
-    R(id="m_ferr", std="MOH", name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia"),
     R(id="m_ktv", std="MOH", name="Kt/V ≥ 1.4", test="Kt/V", lo=1.4, target=.85),
     R(id="m_idwg", std="MOH", name="Average IDWG < 4 %", test=None, kind="idwg", hi=4, target=.85),
     R(id="m_map", std="MOH", name="Average post-MAP ≤ 105 mmHg", test=None, kind="map_avg", hi=105, target=.85),
@@ -102,11 +101,9 @@ for _m, _ktv, _po4, _cvc, _alb in (("HD", .92, .82, .28, .85), ("HDF", .95, .80,
 
 DESC = {
     "m_hb": "Patients >90 days with Hb 10–12 g/dl ÷ all >90-day lab-week patients (a missing Hb counts as not in target). Any anemia exclusion removes a patient only when out of range.",
-    "m_tsat": "Patients >90 days with TSAT 20–40 % ÷ all >90-day patients with a lab-week TSAT (anemia exclusion removes out-of-range only).",
-    "m_ferr": "Patients >90 days with ferritin 200–600 ng/ml ÷ all >90-day patients with a lab-week ferritin (anemia exclusion removes out-of-range only).",
     "m_ktv": "Patients >90 days with Kt/V ≥ 1.4 ÷ all >90-day patients with a lab-week Kt/V.",
-    "m_idwg": "Patients >90 days whose average IDWG over their lab-week sessions is < 4 %. IDWG = (pre-weight − post-weight of the previous session) ÷ post-weight of the previous session × 100 (as the MOH External report); the first lab-week session uses the last session before the lab week.",
-    "m_map": "Patients >90 days whose average post-dialysis MAP over their lab-week sessions is ≤ 105 mmHg. MAP = (systolic + 2 × diastolic) ÷ 3.",
+    "m_idwg": "Patients >90 days whose average IDWG over their 3 lab-week sessions (Mon–Wed–Sat or Tue–Thu–Sun) is below 4 % (4 % or more = out of target). IDWG = (pre-weight − post-weight of the previous session) ÷ dry weight of the session itself × 100; Monday uses Saturday's post-weight and Monday's dry weight.",
+    "m_map": "Patients >90 days who attended the lab week, whose average post-dialysis MAP over ALL their sessions of the month is ≤ 105 mmHg. MAP = (systolic + 2 × diastolic) ÷ 3.",
     "m_avf": "Patients >90 days whose primary access (newest Access Grading / Access-on-Machine) is an AVF or AVG ÷ all >90-day patients, VAC-excluded patients left out.",
     "m_cca": "Patients >180 days with corrected Ca 8.42–10 mg/dl ÷ all >180-day patients with a result (BMD exclusion removes out-of-range only).",
     "m_po4": "Patients >180 days with phosphorus 2.5–5.5 mg/dl ÷ all >180-day patients with a result (BMD exclusion removes out-of-range only).",
@@ -413,22 +410,42 @@ def compute(con, month):
         P = pop[p]
         P["sessions"] = ss
         P["lw_sess"] = [s for s in ss if lw_lo <= s["date"][:10] <= lw_hi]
-        # IDWG per lab-week session = (pre-weight - post-weight of the previous session) / that previous
-        # post-weight x 100 - as the official MOH External report (165/178 patients match; / dry weight: 115)
+        # IDWG (owner rule, 2026-12-02): the patient's first 3 lab-week sessions (Mon-Wed-Sat or Tue-Thu-Sun);
+        # each = (pre-weight of the session - post-weight of the session before it) / DRY weight of the session
+        # itself x 100 - e.g. Monday: (pre Mon - post Sat) / dry Mon, not dry Sat
         idwg = []
         for i, s in enumerate(every):
             if not (lw_lo <= s["date"][:10] <= lw_hi) or i == 0:
                 continue
-            pre, prev_post = E.num(s.get("pre_wt")), E.num(every[i - 1].get("post_wt"))
-            if pre is not None and prev_post:
-                idwg.append((pre - prev_post) / prev_post * 100)
+            if len(idwg) == 3:
+                break
+            pre, prev_post, dry = E.num(s.get("pre_wt")), E.num(every[i - 1].get("post_wt")), E.num(s.get("dry_wt"))
+            if pre is not None and prev_post is not None and dry:
+                idwg.append((pre - prev_post) / dry * 100)
         P["lw_idwg"] = idwg
         on_draw = [s for s in ss if P.get("draw") and s["date"][:10] == P["draw"]]
         basis = on_draw[:1] or P["lw_sess"] or ss  # mode at the time of the labs, as the score card
         P["mode"] = "HDF" if sum(1 for s in basis if s["m"]["hdf"]) * 2 > len(basis) else "HD"
+    # modality for the HD / HDF KPIs (owner, 2026-12-02): an uploaded list for this month wins; else the Swidi DB
+    # 'HDF' column as it was at the lab week (saved history of the DB, see mode_history); else the session on the
+    # lab draw day (above), for patients the DB has no mode for.
+    upl = mode_upload(month)
+    hist = mode_history(con, master, mfid)
+    when = lw[1].isoformat() if lw else e_iso
+    mode_src = {"upload": 0, "swidi": 0, "sessions": 0}
     for P in pop.values():
-        if "mode" not in P:
-            P["mode"] = "HDF" if P["db_mod"].startswith("HDF") else "HD"
+        m = (upl or {}).get("modes", {}).get(P["pid"])
+        if m:
+            P["mode"], src = m, "upload"
+        else:
+            m = _mode_at(hist.get(P["pid"]), when)
+            if m:
+                P["mode"], src = m, "swidi"
+            else:
+                P["mode"], src = P.get("mode") or ("HDF" if P["db_mod"].startswith("HDF") else "HD"), "sessions"
+        P["mode_src"] = src
+        mode_src[src] += 1
+    for P in pop.values():
         P.setdefault("sessions", [])
         P.setdefault("lw_sess", [])
         P.setdefault("lw_idwg", [])
@@ -494,6 +511,7 @@ def compute(con, month):
             "exclusions": exc_rows, "exclusion_source": "upload" if ups else "share", "manual_replaced": manual_replaced,
             "exclusion_uploads": [{"id": l["id"], "file": l["file"], "date": l["date"], "uploaded": l["uploaded"],
                                    "patients": len({r["pid"] for r in l["rows"]})} for l in ups],
+            "mode_source": mode_src, "mode_upload": {k: upl[k] for k in ("file", "uploaded", "patients")} if upl else None,
             "bmd_exclusion_log": bmd_log_used, "need_bmd_log": {"from": s_iso, "to": e_iso} if need_bmd_log else None,
             "over90": sum(1 for P in pop.values() if P["days"] > 90),
             "over180": sum(1 for P in pop.values() if P["days"] > 180),
@@ -517,10 +535,10 @@ def _calc(rule, pts, sc):
             v = P["sc"].get(rule["test"]) if sc else (P[src].get(rule["test"]) or (None, None))[0]
             row["v"], row["state"] = v, _state(rule, v, P["excl"])
         elif k in ("map_avg", "idwg"):
-            # as the official MOH External report (checked per patient, Nov 2026): MAP = each lab-week session's
-            # post-MAP cut to a whole number, averaged, cut again; IDWG average cut to one decimal
+            # MAP (owner rule, 2026-12-02): lab-week attenders, average of EVERY session of the month - each session's
+            # post-MAP cut to a whole number, averaged, cut again (as the MOH report); IDWG average cut to one decimal
             if k == "map_avg":
-                xs = [math.floor(s["m"]["map_post"]) for s in P["lw_sess"] if s["m"].get("map_post") is not None]
+                xs = [math.floor(s["m"]["map_post"]) for s in P["sessions"] if s["m"].get("map_post") is not None]
                 v = math.floor(sum(xs) / len(xs)) if xs else None
             else:
                 xs = P["lw_idwg"]
@@ -719,7 +737,7 @@ def bmd_exclusion_plan(kpis, pop, lw_pids):
 # the KPI tab shows the report's own MOH results; months without one (the current month) are calculated
 # (from 19-11-2026 on from the Al Borg labs). The report's row label -> our KPI id (first match wins).
 OFFICIAL_ROWS = [("kt/v", "m_ktv"), ("interdialytic weight gain", "m_idwg"), ("mean arterial pressure", "m_map"),
-                 ("hemoglobin", "m_hb"), ("tsat", "m_tsat"), ("ferritin", "m_ferr"), ("corrected calcium", "m_cca"),
+                 ("hemoglobin", "m_hb"), ("corrected calcium", "m_cca"),
                  ("phosphorus", "m_po4"), ("ipth", "m_pth"), ("albumin", "m_alb"), ("total (avf & avg)", "m_avf")]
 _official_cache = {}
 
@@ -1004,6 +1022,126 @@ def delete_upload(log_id):
     p = os.path.normpath(os.path.join(EXC_DIR, str(log_id)))
     if not p.startswith(os.path.normpath(EXC_DIR) + os.sep) or not os.path.isfile(p):
         raise ValueError("No such uploaded log.")
+    os.remove(p)
+
+
+# ---- modality (HD / HDF) per month (owner, 2026-12-02) ----
+# The Swidi DB keeps only today's mode, so every time the KPIs are calculated the DB's 'HDF' column is added to a
+# history (date of the DB file -> mode, only when it changed); a month uses the mode the DB had at its lab week.
+# A list uploaded for a month (ID + mode columns) replaces the DB for that month.
+MODE_DIR = os.path.join(E.DATA_DIR, "modality")  # history.json + <YYYY-MM>.json uploads; never on the share
+MODE_HIST = os.path.join(MODE_DIR, "swidi_history.json")
+
+
+def _norm_mode(v):
+    t = str(v or "").strip().upper()
+    return "HDF" if t.startswith("HDF") or t in ("OL-HDF", "OLHDF") else "HD" if t.startswith("HD") else None
+
+
+def _write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
+
+def mode_history(con, master, mfid):
+    """pid -> [[date, mode], ...] oldest first; the current Swidi DB is added (dated by its file) when it changed."""
+    try:
+        with open(MODE_HIST, encoding="utf-8") as f:
+            hist = json.load(f)
+    except (OSError, ValueError):
+        hist = {}
+    if mfid and master:
+        row = con.execute("SELECT mtime FROM files WHERE id=?", (mfid,)).fetchone()
+        day = dt.date.fromtimestamp(row[0]).isoformat() if row and row[0] else dt.date.today().isoformat()
+        changed = False
+        for p, r in master.items():
+            m = _norm_mode(r.get("HDF"))
+            if not m:
+                continue
+            h = hist.setdefault(p, [])
+            if not h or (h[-1][1] != m and day > h[-1][0]):
+                h.append([day, m])
+                changed = True
+        if changed:
+            _write_json(MODE_HIST, hist)
+    return hist
+
+
+def _mode_at(h, day):
+    """Mode the Swidi DB had on 'day': the newest entry on or before it; before the history starts, its oldest one."""
+    if not h:
+        return None
+    best = [m for d, m in h if d <= day]
+    return best[-1] if best else h[0][1]
+
+
+def mode_upload(month):
+    try:
+        with open(os.path.join(MODE_DIR, f"{month}.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def save_mode_upload(name, raw, month):
+    """An Excel / CSV list of the patients' mode in the month's lab week: a column with the 10-digit ID and a column
+    whose header says mode / modality / HDF (values HD or HDF). Replaces the Swidi DB mode for that month."""
+    if not re.fullmatch(r"\d{4}-\d{2}", str(month or "")):
+        raise ValueError("Choose the month first.")
+    ext = os.path.splitext(name or "")[1].lower()
+    if ext not in (".xlsx", ".xlsm", ".csv"):
+        raise ValueError("Upload the list as Excel (.xlsx) or CSV.")
+    os.makedirs(MODE_DIR, exist_ok=True)
+    tmp = os.path.join(MODE_DIR, "_incoming" + ext)
+    with open(tmp, "wb") as f:
+        f.write(raw)
+    try:
+        sheets = []
+        if ext == ".csv":
+            import csv
+            with open(tmp, encoding="utf-8-sig", errors="replace", newline="") as f:
+                sheets.append(list(csv.reader(f)))
+        else:
+            import openpyxl
+            try:
+                wb = openpyxl.load_workbook(tmp, read_only=True, data_only=True)
+            except Exception:
+                raise ValueError("This file could not be read as Excel.")
+            sheets = [list(ws.iter_rows(values_only=True)) for ws in wb.worksheets]
+            wb.close()
+        modes = {}
+        for rows in sheets:
+            for hi, hdr in enumerate(rows[:15]):  # header = a row with a mode column; the ID column found from the data
+                names = [str(c or "").strip().lower() for c in hdr]
+                mc = next((i for i, n in enumerate(names) if n in ("mode", "modality", "hdf", "hd/hdf", "treatment mode",
+                                                                   "dialysis mode", "type")), None)
+                if mc is None:
+                    continue
+                for r in rows[hi + 1:]:
+                    pid = next((m.group(0) for c in r for m in [E.ID_RE.search(str(c or "").split(".")[0])] if m), None)
+                    m = _norm_mode(r[mc] if mc < len(r) else None)
+                    if pid and m:
+                        modes[pid] = m
+                break
+        if not modes:
+            raise ValueError("No patients found. The file needs the patient ID and a column named 'mode' (HD or HDF).")
+        item = {"file": os.path.basename(name)[:80], "uploaded": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                "patients": len(modes), "modes": modes}
+        _write_json(os.path.join(MODE_DIR, f"{month}.json"), item)
+        return {"month": month, "file": item["file"], "patients": len(modes),
+                "hdf": sum(1 for m in modes.values() if m == "HDF"), "hd": sum(1 for m in modes.values() if m == "HD")}
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def delete_mode_upload(month):
+    p = os.path.join(MODE_DIR, f"{month}.json")
+    if not re.fullmatch(r"\d{4}-\d{2}", str(month or "")) or not os.path.isfile(p):
+        raise ValueError("No uploaded modality list for this month.")
     os.remove(p)
 
 
