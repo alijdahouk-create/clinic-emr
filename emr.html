@@ -226,6 +226,7 @@ const api = (p, o={}, retried) => fetch(p, {...o, cache:"no-store", headers:{...
 });
 const esc = s => s==null ? "" : String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
 // Excel serial day numbers (e.g. 44504 = 04/11/2021) come through some extracts as plain numbers
 const xlSerial = d => { const s = String(d).trim(); if(!/^\d{5}(\.\d+)?$/.test(s)) return null; const n = +s; if(n < 20000 || n > 80000) return null;
   return new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 864e5).toISOString().slice(0, 10); };
@@ -1757,7 +1758,113 @@ function scCell(k, x, small){
   if(!x || x.pct == null) return `<span class="muted">–</span>`;
   return `<span class="pill ${scCls(k, x)}" title="${x.in} of ${x.n}">${scPct(x)}</span>${small ? "" : ` <span class="small muted">${x.in}/${x.n}</span>`}`;
 }
+
+// ---- KPI window: Exclusions view, upload of the N7 exclusion log, exclusions added in the EMR (owner, 2026-12-02)
+function scViewBar(d){
+  const v = S.scView === "exc" ? "exc" : "kpi";
+  return `<button class="btn ${v === "kpi" ? "on" : ""}" data-scv="kpi">KPIs</button>
+    <button class="btn ${v === "exc" ? "on" : ""}" data-scv="exc">Exclusions (${(d.exclusions || []).length})</button>
+    <button class="btn" data-scup="1" title="Upload the N7 'Active exclusions log' (Excel, as N7 saved it): the KPIs are calculated again">Upload exclusion log</button>`;
+}
+function scRefresh(month){  // exclusions changed: every month is calculated again
+  S.sc = {}; S.scExc = {}; if(month) S.scMonth = month; renderScorecard();
+}
+function scUpload(){
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".xlsx,.xlsm,.xls";
+  inp.onchange = async () => {
+    const f = inp.files[0]; if(!f) return;
+    const b64 = await new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = bad; r.readAsDataURL(f); });
+    try {
+      const res = await api("/api/scorecard/exclusions", {method:"POST", body:JSON.stringify({action:"upload", name:f.name, data:b64})});
+      alert(`Exclusion log saved for ${monthName(res.month)} (printed ${fmtD(res.printed.slice(0, 10))}, ${res.patients} patients). The KPIs are calculated again.`);
+      scRefresh(res.month);
+    } catch(e){ alert("Not uploaded: " + e); }
+  };
+  inp.click();
+}
+function scBarHandlers(d){
+  $$("#main [data-scv]").forEach(b => b.onclick = () => { S.scView = b.dataset.scv; S.scKpi = null; drawScorecard(d); });
+  const u = $("#main [data-scup]"); if(u) u.onclick = scUpload;
+}
+function drawScExclusions(d){
+  S.scExc = S.scExc || {};
+  const h = S.scExc[d.month];
+  if(!h){
+    $("#main").innerHTML = `<div class="empty">Reading the exclusion logs…</div>`;
+    api("/api/scorecard/exclusions?month=" + d.month).then(x => { S.scExc[d.month] = x; if(S.cur === "sc_all" && S.scView === "exc") drawScExclusions(d); })
+      .catch(e => { $("#main").innerHTML = `<div class="card" style="margin:14px"><div class="b">${esc(String(e))}</div></div>`; });
+    return;
+  }
+  const D = x => x ? fmtD(String(x).slice(0, 10)) : "";
+  const pats = new Map();
+  d.kpis.forEach(k => (k.emr.rows || []).forEach(r => pats.set(r.pid, r.name)));
+  (d.not_in_lab_week || []).forEach(r => pats.set(r.pid, r.name));
+  const LOGN = {window: "start-of-month log", bmd: "newest log (MOH bone)", manual: "added in EMR"};
+  const used = (d.exclusions || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const ups = d.exclusion_uploads || [];
+  const ch = (h.changes || []).slice().reverse();
+  const flt = (S.scExcQ || "").toLowerCase(), act = S.scExcActive !== false;
+  const hist = (h.history || []).filter(x => (!act || x.active) && (!flt || `${x.name} ${x.pid} ${x.code} ${x.text} ${x.type}`.toLowerCase().includes(flt)));
+  const row = (x, extra) => `<td class="l"><span data-p="${x.pid}" style="cursor:pointer">${esc(x.name || x.pid)}</span></td><td class="l">${esc(x.type || "")}</td><td class="l">${esc(x.code || "")}</td>
+      <td class="l" style="white-space:normal;max-width:320px">${esc(x.text || "")}</td><td>${D(x.from)}</td><td>${D(x.until) || '<span class="muted">open</span>'}</td>${extra || ""}`;
+  $("#main").innerHTML = `<div class="clinicwrap census" id="scwrap" style="overflow-y:auto">
+    <div class="bar"><h2>KPI <span class="muted small">${monthName(d.month)}${d.lab_week ? ` · lab week ${fmtD(d.lab_week[0])} – ${fmtD(d.lab_week[1])}` : ""}</span></h2>
+      <label class="small muted" style="display:flex;align-items:center;gap:6px">Month <select class="scmonth">${(d.months || []).map(m => `<option value="${m}" ${m === d.month ? "selected" : ""}>${monthName(m)}</option>`).join("")}</select></label>
+      ${scViewBar(d)}</div>
+    ${excLogCard(d)}
+    <div class="card" style="margin:0 0 12px;flex:none"><h3>Uploaded logs for ${esc(monthName(d.month))} <span class="muted">${ups.length ? "used instead of the logs on the shared folder" : "none – the logs found on the shared folder are used"}</span></h3>
+      ${ups.length ? `<table class="g lined"><thead><tr><th class="l">File</th><th>Printed on</th><th>Uploaded</th><th>Patients</th><th></th></tr></thead><tbody>${ups.map(u => `<tr><td class="l">${esc(u.file)}</td><td>${D(u.date)}</td><td class="small muted">${esc(u.uploaded.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d).*/, "$3/$2/$1 $4:$5"))}</td><td class="num">${u.patients}</td><td><button class="btn" data-delup="${esc(u.id)}">Remove</button></td></tr>`).join("")}</tbody></table>` : ""}</div>
+    <div class="card" style="margin:0 0 12px;flex:none"><h3>Add an exclusion <span class="muted">counts in the KPIs at once; also enter it in N7</span></h3>
+      <div class="b" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">
+        <label class="small">Patient<br><input id="xe_p" list="xe_pl" placeholder="name or ID" style="min-width:240px"><datalist id="xe_pl">${[...pats].map(([p, n]) => `<option value="${esc(n)} (${p})">`).join("")}</datalist></label>
+        <label class="small">Type<br><select id="xe_k">${Object.entries(h.kinds || {}).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label>
+        <label class="small">Code<br><input id="xe_c" placeholder="e.g. DVEXCLUSION_004" style="width:150px"></label>
+        <label class="small">Reason<br><input id="xe_t" placeholder="e.g. non-compliance" style="min-width:200px"></label>
+        <label class="small">Valid from<br><input id="xe_f" type="date" value="${d.month}-01"></label>
+        <label class="small">Valid until<br><input id="xe_u" type="date"></label>
+        <button class="btn" id="xe_add">Add exclusion</button></div></div>
+    <div class="card" style="margin:0 0 12px;flex:none"><h3>Exclusions used for ${esc(monthName(d.month))} <span class="muted">${used.length} · “Removes from” = the KPIs where the patient was out of target and is left out</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">Type</th><th class="l">Code</th><th class="l">Reason</th><th>Valid from</th><th>Valid until</th><th class="l">From</th><th class="l">Removes from</th><th></th></tr></thead><tbody>
+      ${used.map(x => `<tr>${row(x, `<td class="l small">${esc(LOGN[x.log] || x.log)}</td><td class="l small" style="white-space:normal;max-width:260px">${x.removes && x.removes.length ? esc(x.removes.join(", ")) : '<span class="muted">none (in target or no result)</span>'}</td><td>${x.log === "manual" ? `<button class="btn" data-delman="${esc(x.id)}">Remove</button>` : ""}</td>`)}</tr>`).join("") || `<tr><td colspan="9" class="muted">No exclusions for this month yet.</td></tr>`}</tbody></table></div>
+    <div class="card" style="margin:0 0 12px;flex:none"><h3>What changed in ${esc(monthName(d.month))} <span class="muted">each log against the one before it</span></h3><div class="b">
+      ${ch.map(c => `<div style="margin:0 0 10px"><b>${esc(c.file)}</b> <span class="muted small">${c.source === "manual" ? "added in the EMR " + esc(c.uploaded) : `printed ${D(c.date)}${c.source === "upload" ? " · uploaded" : " · shared folder"}${c.prev ? ` · compared with ${esc(c.prev.file)} (${D(c.prev.date)})` : ""}`}</span>
+        ${c.added.length || c.removed.length ? `<div class="small" style="margin-top:3px">${c.added.map(x => `<div><span class="pill ok">+ added</span> ${esc(x.name)} · ${esc(x.type)} · ${esc(x.code || "")} ${esc(x.text || "")} · from ${D(x.from)}</div>`).join("")}${c.removed.map(x => `<div><span class="pill hi">− ended</span> ${esc(x.name)} · ${esc(x.type)} · ${esc(x.code || "")} ${esc(x.text || "")}</div>`).join("")}</div>` : `<div class="small muted">no change</div>`}</div>`).join("") || `<div class="muted small">No exclusion log saved or uploaded in this month.</div>`}</div></div>
+    <div class="card" style="margin:0 0 12px;flex:none"><h3>History of exclusions <span class="muted">from every exclusion log (${(h.logs || []).length} logs${h.newest ? `, newest ${esc(h.newest.file)} ${D(h.newest.date)}` : ""}) and the ones added in the EMR</span></h3>
+      <div class="b" style="display:flex;gap:12px;align-items:center"><input id="xe_q" placeholder="filter: name, ID, code, type" value="${esc(S.scExcQ || "")}" style="min-width:260px">
+        <label class="small"><input type="checkbox" id="xe_act" ${act ? "checked" : ""}> Active now only</label><span class="small muted">${hist.length} shown</span></div>
+      <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">Type</th><th class="l">Code</th><th class="l">Reason</th><th>Valid from</th><th>Valid until</th><th>First seen</th><th>Last seen</th><th>Logs</th><th class="l">Source</th><th>Now</th></tr></thead><tbody>
+      ${hist.map(x => `<tr>${row(x, `<td>${D(x.first_seen)}</td><td>${D(x.last_seen)}</td><td class="num">${x.logs || ""}</td><td class="l small">${esc(x.source || "")}</td><td>${x.active ? '<span class="pill ok">active</span>' : '<span class="muted small">ended</span>'}</td>`)}</tr>`).join("")}</tbody></table></div>
+  </div>`;
+  scBarHandlers(d);
+  $("#main .scmonth").onchange = ev => { S.scMonth = ev.target.value; renderScorecard(); };
+  const q = $("#xe_q"); q.oninput = () => { S.scExcQ = q.value; clearTimeout(S._xeT); S._xeT = setTimeout(() => { drawScExclusions(d); const n = $("#xe_q"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
+  $("#xe_act").onchange = e => { S.scExcActive = e.target.checked; drawScExclusions(d); };
+  $("#main .clinicwrap").onclick = e => { const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
+  const post = (body, done) => api("/api/scorecard/exclusions", {method:"POST", body:JSON.stringify(body)}).then(done).catch(e => alert(String(e)));
+  $$("#main [data-delup]").forEach(b => b.onclick = () => { if(confirm("Remove this uploaded log? The KPIs are calculated again without it.")) post({action:"delete_upload", id:b.dataset.delup}, () => scRefresh(d.month)); });
+  $$("#main [data-delman]").forEach(b => b.onclick = () => { if(confirm("Remove this exclusion added in the EMR?")) post({action:"delete_manual", id:b.dataset.delman}, () => scRefresh(d.month)); });
+  $("#xe_add").onclick = () => {
+    const v = $("#xe_p").value, m = v.match(/\b([12]\d{9})\b/) || [...pats].map(([p, n]) => n === v.trim() ? [p, p] : null).find(Boolean);
+    if(!m) return alert("Choose the patient from the list (name and ID).");
+    post({action:"add", pid:m[1], kind:$("#xe_k").value, code:$("#xe_c").value, text:$("#xe_t").value, from:$("#xe_f").value, until:$("#xe_u").value || null},
+         () => scRefresh(d.month));
+  };
+}
+// which N7 Active exclusions logs the month uses, and what to save when one is missing (owner rules 2026-12-02)
+function excLogCard(d){
+  const L = x => x ? `<b>${esc(x.file)}</b> (printed ${fmtD(String(x.date).slice(0, 10))})` : "";
+  const need = d.need_exclusion_log, needB = d.need_bmd_log;
+  const how = `Print the N7 <b>Active exclusions log</b> (selected patients: active current month) and press <b>Upload exclusion log</b> – the KPIs are calculated again at once. (A log saved in the shared folder with “exclusion” in its name is also used, after the next scan.) Single exclusions can be added under <b>Exclusions</b>.`;
+  const rows = [
+    need ? `<div><b class="H">Needed:</b> a log printed between <b>${fmtD(need.from)}</b> and <b>${fmtD(need.to)}</b> (start of the month to the end of the lab week) for the anemia (Hb, TSAT, ferritin), vascular access and DSQI KPIs.</div>`
+         : d.exclusion_log ? `<div>Anemia, vascular access and DSQI KPIs: ${L(d.exclusion_log)} – the log of the start of the month up to the lab week.</div>` : "",
+    needB ? `<div><b class="H">Needed:</b> any log printed in ${esc(monthName(d.month))} for the MOH bone KPIs (Ca, PO4, iPTH).</div>`
+          : d.bmd_exclusion_log ? `<div>MOH bone KPIs (Ca, PO4, iPTH): ${L(d.bmd_exclusion_log)} – the newest log of the month. <span class="muted">Added BMD exclusions (e.g. non-compliance)? Save a new log and these KPIs update; until month end.</span></div>` : ""];
+  return `<div class="card" style="margin:0 0 12px;flex:none;border-left:4px solid ${need || needB ? "var(--warn,#c80)" : "var(--line,#ccc)"};padding:10px 14px"><b>Exclusion logs</b>
+    <div class="small" style="margin-top:4px;line-height:1.5">${rows.join("")}${need || needB ? `<div style="margin-top:4px">${how} The other KPIs are calculated already${d.official_file ? "; the official MOH report results are shown meanwhile" : ""}.</div>` : ""}</div></div>`;
+}
 function drawScorecard(d){
+  if(S.scView === "exc") return drawScExclusions(d);
   const tr = S.sc.trend && S.sc.trend.ver === S.version ? S.sc.trend.data.months.filter(x => x.month !== d.month).slice(0, 5) : null;
   const nHidden = d.kpis.filter(k => k.hidden).length;
   const shown = d.kpis.filter(k => !k.hidden || S.scShowAll);
@@ -1765,25 +1872,30 @@ function drawScorecard(d){
   const tgt = k => k.target == null ? "–" : (k.better === "down" ? "≤ " : "≥ ") + Math.round(k.target * 1000) / 10 + "%";
   const cmp = !!S.scCompare;  // score card side-by-side: hidden unless switched on
   const nolog = d.need_exclusion_log;  // owner rule: no result before the month's exclusion log is in the EMR
+  // ...but only for the KPIs that use exclusions (anemia / BMD / VAC); K, albumin, Kt/V, MAP, IDWG... are calculated
+  // MOH bone KPIs (exc 'mbd') follow the month's NEWEST exclusion log (non-compliance exclusions are added during
+  // the month); the other exclusion KPIs follow the log printed from the 1st to the lab-week Sunday
+  const usesLog = k => !!(k.exc || k.id === "d_cvcp");
+  const wait = k => k.exc === "mbd" ? !!d.need_bmd_log : !!nolog && usesLog(k);
   const body = groups.map(g => `<tr class="scgrp"><td colspan="${(cmp ? 8 : 6) + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + shown.filter(k => k.std === g).map(k => {
       const e = k.emr, sc = k.sc, delta = e && sc && e.pct != null && sc.pct != null ? Math.round((e.pct - sc.pct) * 1000) / 10 : null;
       return `<tr class="click${k.hidden ? " schidden" : ""}" data-k="${k.id}"><td style="white-space:normal;min-width:300px;max-width:460px"><b>${esc(k.name)}</b>${k.hidden ? ' <span class="pill" title="black in the score card: not required now, kept for future use">not required</span>' : ""}${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}${k.desc ? `<div class="small muted" style="margin-top:2px;line-height:1.3">${esc(k.desc)}</div>` : ""}</td>
-        <td class="num">${tgt(k)}</td><td class="num" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, nolog ? null : e) : nolog ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}</td>
+        <td class="num">${tgt(k)}</td><td class="num" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, wait(k) ? null : e) : wait(k) ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}</td>
         ${cmp ? `<td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${k.off_month ? "" : sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
         <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>` : ""}
-        <td class="num">${nolog ? "" : e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
-        <td class="num">${nolog ? "" : e.missing || ""}</td><td class="num">${nolog ? "" : e.excluded || ""}</td>
-        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.official ? x.official.pct : x.emr && x.emr.pct != null ? x.emr.pct : ""}">${x.official ? offCell(k, x.official, null, 1) : t.need_exclusion_log ? '<span class="muted small" title="no exclusion log for that month">no exc. log</span>' : scCell(k, x.emr, 1)}${cmp && x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
+        <td class="num">${wait(k) ? "" : e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
+        <td class="num">${wait(k) ? "" : e.missing || ""}</td><td class="num">${wait(k) ? "" : e.excluded || ""}</td>
+        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.official ? x.official.pct : x.emr && x.emr.pct != null ? x.emr.pct : ""}">${x.official ? offCell(k, x.official, null, 1) : (k.exc === "mbd" ? t.need_bmd_log : t.need_exclusion_log && usesLog(k)) ? '<span class="muted small" title="no exclusion log for that month">no exc. log</span>' : scCell(k, x.emr, 1)}${cmp && x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
   const nl = d.not_in_lab_week || [];
   $("#main").innerHTML = `<div class="clinicwrap census" id="scwrap" style="overflow-y:auto">
     <div class="bar"><h2>KPI <span class="muted small">${monthName(d.month)}${d.lab_week ? ` · lab week ${fmtD(d.lab_week[0])} – ${fmtD(d.lab_week[1])}` : " · no lab week found"}</span></h2>
       <label class="small muted" style="display:flex;align-items:center;gap:6px">Month <select class="scmonth">${(d.months || []).map(m => `<option value="${m}" ${m === d.month ? "selected" : ""}>${monthName(m)}</option>`).join("")}</select></label>
       <button class="btn" onclick="window.print()">Print</button>
+      ${scViewBar(d)}
       ${nHidden ? `<label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" class="scshowall" ${S.scShowAll ? "checked" : ""}> Show ${nHidden} not-required KPIs</label>` : ""}
       <label class="small muted" style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Show the score card workbook's own result beside each KPI (for checking only)"><input type="checkbox" class="sccompare" ${cmp ? "checked" : ""}> Compare with score card</label></div>
     <div class="small muted" style="margin:0 0 10px">Swidi DB patients only · days in clinic counted from the 1st of the month: &gt;90 days (&gt;180 for MOH corrected Ca, phosphorus, iPTH, albumin) · a patient counts only if their labs were drawn in the lab week (Mon–Sun) · value = post repeat: results from the start of the lab week to month end, a later repeat replaces the lab-week result (iPTH: same window over the last 3 months) · an exclusion removes a patient only when out of target · results are calculated from the N7 / Al Borg labs in the EMR${d.official_file ? ` · <b>MOH KPIs: the official MOH report's own results</b> (${esc(d.official_file)}), the EMR's calculation shown under each` : ""}; previous months show the official MOH report result where one exists.</div>
-    ${nolog ? `<div class="card" style="margin:0 0 12px;flex:none;border-left:4px solid var(--warn,#c80);padding:10px 14px"><b>Exclusion log needed before the ${esc(monthName(d.month))} KPIs can be calculated.</b>
-      <div class="small" style="margin-top:4px">Print the N7 <b>Active exclusions log</b> (selected patients: active current month) between <b>${fmtD(nolog.from)}</b> and <b>${fmtD(nolog.to)}</b> (the start of the month up to the end of the lab week) and save it in the shared folder with “exclusion” in its name. Once it is scanned (or press <b>Scan now</b>), the results appear here.${d.official_file ? " The official MOH report results are shown meanwhile." : ""}</div></div>` : ""}
+    ${excLogCard(d)}
     <div class="antiles" style="margin:0 0 12px">
       ${clinicTile("Swidi DB patients", d.patients, "in the clinic this month")}
       ${clinicTile("> 90 days", d.over90 ?? "–", "from the 1st of the month")}
@@ -1794,19 +1906,20 @@ function drawScorecard(d){
     <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:visible"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right" + (cmp ? " (sc = score card)" : "") : " · loading previous months…"}</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>${cmp ? "Calculated" : "Result"}</th>${cmp ? `<th>Score card</th><th title="Calculated % minus score card %, in percentage points (not patients)">Δ % points<br><span class="small muted">calc − score card</span></th>` : ""}<th>Needed to target</th><th>Missing</th><th>Excluded</th>
         ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
-    ${nolog ? "" : bmdCard(d)}
+    ${d.need_bmd_log ? "" : bmdCard(d)}
     <div id="scdetail"></div>
     ${nl.length ? `<details class="card" style="margin-top:12px"><summary class="b" style="cursor:pointer"><b>&gt; 90 days but no labs in the lab week</b> <span class="muted">${nl.length} · not counted in any lab KPI</span></summary>
       <div class="b">${nl.map(p => `<div class="small" data-p="${p.pid}" style="padding:2px 0;cursor:pointer">${esc(p.name)} <span class="muted">· ${p.days} days</span></div>`).join("")}</div></details>` : ""}
   </div>`;
   const w = $("#main .clinicwrap");
   w.onclick = e => { if(e.target.closest("thead")) return;
-    const tr2 = e.target.closest("tr[data-k]"); if(tr2 && nolog) return; if(tr2){ S.scKpi = tr2.dataset.k; drawScDetail(d); return; }
+    const tr2 = e.target.closest("tr[data-k]"); if(tr2 && wait(d.kpis.find(k => k.id === tr2.dataset.k) || {})) return; if(tr2){ S.scKpi = tr2.dataset.k; drawScDetail(d); return; }
     if(e.target.closest("#scdetail")) return;
     const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
   $("#main .scmonth").onchange = ev => { S.scMonth = ev.target.value; S.scKpi = null; renderScorecard(); };
   const sa = $("#main .scshowall"); if(sa) sa.onchange = () => { S.scShowAll = sa.checked; drawScorecard(d); };
   const cp = $("#main .sccompare"); if(cp) cp.onchange = () => { S.scCompare = cp.checked; drawScorecard(d); };
+  scBarHandlers(d);
   if(S.scKpi) drawScDetail(d, true);
 }
 // suggested BMD (non-compliance) exclusions for the MOH bone KPIs: one exclusion covers Ca, PO4 and iPTH, so

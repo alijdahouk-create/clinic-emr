@@ -314,36 +314,62 @@ def compute(con, month):
         if "Calcium (Corrected)" not in vv and vv.get("Calcium") is not None and vv.get("Albumin") is not None:
             vv["Calcium (Corrected)"] = corr(vv["Calcium"], vv["Albumin"])
 
-    # --- exclusions: the month's own N7 'Active exclusions log' (see the owner rule below) ---
-    logs = con.execute("""SELECT id, path, extract_date FROM files WHERE kinds LIKE '%exclusion%' AND nrec > 20
-                          AND lower(path) LIKE '%exclusion%' AND lower(path) NOT LIKE '%score%'
-                          AND extract_date <= ? ORDER BY extract_date, mtime""", (e_iso,)).fetchall()
-    usable = [l for l in logs if con.execute(
-        f"SELECT count(*) FROM records WHERE kind='exclusion' AND file_id=? AND pid IN ({ph})", (l[0], *pids)).fetchone()[0] >= 10]
-    # owner rule 2026-12-02: the month's exclusion log is the N7 'Active exclusions log' printed at the beginning of
-    # the month, from the 1st up to the lab-week Sunday (the latest one in that window), and the exclusions valid
-    # during the lab week count. No such log -> the month's KPIs are NOT shown: the tab asks for that extract first,
-    # so a result never stands on the wrong exclusions.
+    # --- exclusions: the month's own N7 'Active exclusions log' (owner rules 2026-12-02) ---
+    # Source: the logs UPLOADED in the KPI tab for this month (filed by their 'Printed on' date); a month without
+    # uploads uses the full exclusion logs found on the share. A partial list (one section, < 10 patients) never counts.
+    #  * anemia / VAC / DSQI: the latest log printed from the 1st of the month to the lab-week Sunday, exclusions
+    #    valid during the lab week. None -> those KPIs show no result and the tab asks for the log.
+    #  * MOH bone KPIs (Ca, PO4, iPTH): BMD exclusions - mostly non-compliance (DVEXCLUSION_004) - are added during
+    #    the month and the MOH report counts them to month end: the NEWEST log of the month, exclusions valid in it.
+    ups = uploaded_logs(month)
+    cands = ups if ups else [l for l in share_logs(con) if l["date"][:10] <= e_iso]
     win_hi = lw[1].isoformat() if lw else e_iso
-    in_window = [l for l in usable if s_iso <= (l[2] or "")[:10] <= win_hi]
-    log = in_window[-1] if in_window else None
-    need_log = log is None
-    log_used = {"file": os.path.basename(log[1]), "date": log[2]} if log else None
+    in_window = [l for l in cands if s_iso <= l["date"][:10] <= win_hi]
+    in_month = [l for l in cands if s_iso <= l["date"][:10] <= e_iso]
+    log, log_bmd = (in_window[-1] if in_window else None), (in_month[-1] if in_month else None)
+    need_log, need_bmd_log = log is None, log_bmd is None
+    info = lambda l: {"file": l["file"], "date": l["date"], "source": l["source"]} if l else None
+    log_used, bmd_log_used = info(log), info(log_bmd)
     x_lo, x_hi = (lw[0].isoformat(), win_hi) if lw else (s_iso, e_iso)
-    for p, data, path in con.execute(
-            f"SELECT r.pid, r.data, f.path FROM records r JOIN files f ON f.id=r.file_id "
-            f"WHERE r.kind='exclusion' AND r.pid IN ({ph})", pids):
-        if not log or path != log[1]:
-            continue
-        e = json.loads(data)
-        if (e.get("from") or "") <= x_hi and (not e.get("until") or e["until"] in ("None", "") or e["until"] >= x_lo):
-            g = E.exclusion_groups(e)
-            txt = f"{e.get('code') or ''} {e.get('text') or ''}".lower()
-            if "parathyroidectomy" in txt and re.search(r"perform|done|post", txt):
-                g.add("ptx")
-            if re.search(r"exclusion_?0*10\b", txt) or "haemoglobin above 12" in txt or "hemoglobin above 12" in txt:
-                g.add("dv010")  # DVEXCLUSION_010: Hb > 12 without ESA - the only exclusion DaVita applies to anemia KPIs
+    exc_rows = []  # the exclusions this month's KPIs use (the Exclusions view)
+
+    def valid(e, lo, hi):
+        return (e.get("from") or "") <= hi and (not e.get("until") or e["until"] in ("None", "") or e["until"] >= lo)
+    for which, L in (("window", log), ("bmd", log_bmd)):
+        for e in (L["rows"] if L else []):
+            p = e.get("pid")
+            if p not in pop:
+                continue
+            if which == "bmd":
+                if not (valid(e, s_iso, e_iso) and "mbd" in E.exclusion_groups(e)):
+                    continue
+                g = {"mbd"}
+            else:
+                if not valid(e, x_lo, x_hi):
+                    continue
+                g = E.exclusion_groups(e) - {"mbd"}  # 'mbd' comes only from the month's newest log
+                txt = f"{e.get('code') or ''} {e.get('text') or ''}".lower()
+                if "parathyroidectomy" in txt and re.search(r"perform|done|post", txt):
+                    g.add("ptx")
+                if re.search(r"exclusion_?0*10", txt) or "haemoglobin above 12" in txt or "hemoglobin above 12" in txt:
+                    g.add("dv010")  # DVEXCLUSION_010: Hb > 12 without ESA - the only exclusion DaVita applies to anemia KPIs
+                if not g:
+                    continue
             pop[p]["excl"].update(g)
+            exc_rows.append({"pid": p, "name": pop[p]["name"], "code": e.get("code"), "text": e.get("text"),
+                             "type": _exc_type(e), "from": e.get("from"), "until": e.get("until"), "log": which})
+    # exclusions added directly in the EMR (KPI tab): BMD kinds valid in the month, the others valid in the lab week
+    for e in manual_list():
+        p = e.get("pid")
+        if p not in pop:
+            continue
+        g = set(MANUAL_KINDS.get(e.get("kind"), ("", ()))[1])
+        if not g or not (valid(e, s_iso, e_iso) if "mbd" in g else valid(e, x_lo, x_hi)):
+            continue
+        pop[p]["excl"].update(g)
+        exc_rows.append({"pid": p, "name": pop[p]["name"], "code": e.get("code"), "text": e.get("text"),
+                         "type": MANUAL_KINDS[e["kind"]][0], "from": e.get("from"), "until": e.get("until"),
+                         "log": "manual", "id": e.get("id"), "added": e.get("added")})
 
     # --- the month's sessions: modality, post-MAP, IDWG, convection volume ---
     srows = {}
@@ -425,6 +451,13 @@ def compute(con, month):
     repeat_candidates(con, out, month)
     bmd = bmd_exclusion_plan(out, pop, lw_pids)
     lw_out = [lw[0].isoformat(), lw[1].isoformat()] if lw else None
+    removes = {}  # pid -> the KPIs an exclusion actually takes the patient out of this month
+    for k in out:
+        for r in k["emr"].get("rows") or []:
+            if r.get("state") == "excluded":
+                removes.setdefault(r["pid"], []).append(f"{k['std']} {k['name']}")
+    for x in exc_rows:
+        x["removes"] = removes.get(x["pid"], [])
     off = official_moh(con, month)  # past months: the official MOH report's own result is the one shown
     for k in out:
         if off and k["id"] in off["kpis"]:
@@ -432,6 +465,10 @@ def compute(con, month):
     return {"month": month, "lab_week": lw_out, "kpis": out, "patients": len(pop), "bmd_plan": bmd,
             "exclusion_log": log_used, "official_file": off["file"] if off else None,
             "need_exclusion_log": {"from": s_iso, "to": win_hi} if need_log else None,
+            "exclusions": exc_rows, "exclusion_source": "upload" if ups else "share",
+            "exclusion_uploads": [{"id": l["id"], "file": l["file"], "date": l["date"], "uploaded": l["uploaded"],
+                                   "patients": len({r["pid"] for r in l["rows"]})} for l in ups],
+            "bmd_exclusion_log": bmd_log_used, "need_bmd_log": {"from": s_iso, "to": e_iso} if need_bmd_log else None,
             "over90": sum(1 for P in pop.values() if P["days"] > 90),
             "over180": sum(1 for P in pop.values() if P["days"] > 180),
             "in_lab_week": len(lw_pids), "has_scorecard": any(P["sc"] for P in pop.values()),
@@ -682,8 +719,36 @@ def _read_official(path):
     return f"{when.year}-{when.month:02d}", kpis
 
 
+_OFFICIAL_DISK = os.path.join(E.DATA_DIR, "official_moh_cache.json")  # survives restarts: the share is slow
+
+
+def _official_disk():
+    if not _official_cache:
+        try:
+            with open(_OFFICIAL_DISK, encoding="utf-8") as f:
+                for path, mtime, got in json.load(f):
+                    _official_cache[(path, mtime)] = tuple(got) if got else None
+        except (OSError, ValueError, TypeError):
+            pass
+
+
 def official_moh(con, month):
     """The newest MOH External report on the share for this month: {'file', 'kpis'}, or None."""
+    _official_disk()
+    n0 = len(_official_cache)
+    try:
+        return _official_moh(con, month)
+    finally:
+        if len(_official_cache) != n0:
+            try:
+                with open(_OFFICIAL_DISK + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump([[p, m, g] for (p, m), g in _official_cache.items()], f)
+                os.replace(_OFFICIAL_DISK + ".tmp", _OFFICIAL_DISK)
+            except OSError:
+                pass
+
+
+def _official_moh(con, month):
     best = None
     for path, mtime in con.execute("SELECT path, mtime FROM files WHERE status IN ('ok','copy') AND ext IN ('.xlsx','.xlsm') "
                                    "AND lower(path) LIKE '%external report%'"):
@@ -699,10 +764,219 @@ def official_moh(con, month):
     return {"file": os.path.basename(best[1]), "kpis": best[2]} if best else None
 
 
+# --- exclusion logs: uploaded in the KPI tab (owner, 2026-12-02) or found on the share ----------------------------
+EXC_DIR = os.path.join(E.DATA_DIR, "exclusion_logs")  # <YYYY-MM>/<upload stamp>__<file name>; never on the share
+_log_cache = {}
+
+
+def _exc_type(e):
+    g = E.exclusion_groups(e)
+    return " / ".join(n for k, n in (("anemia", "Anemia"), ("mbd", "BMD"), ("vac", "VAC")) if k in g) or "Other"
+
+
+def _full_log(rows):
+    """A whole N7 'Active exclusions log' (>= 10 patients, at least two of VAC / anemia / BMD), not a partial list."""
+    groups = set()
+    for r in rows:
+        groups |= E.exclusion_groups(r)
+    return len({r["pid"] for r in rows}) >= 10 and len(groups & {"vac", "anemia", "mbd"}) >= 2
+
+
+def _rows_of(path):
+    recs, _, printed = E.parse_spreadsheet(path, os.path.splitext(path)[1].lower())
+    return [{"pid": r[0], **r[4]} for r in recs if r[1] == "exclusion" and isinstance(r[4], dict)], printed
+
+
+def _parse_log(path):
+    key = (path, os.path.getmtime(path))
+    if key not in _log_cache:
+        _log_cache[key] = _rows_of(path)
+    return _log_cache[key]
+
+
+def uploaded_logs(month=None):
+    """The uploaded logs (one month, or all), oldest first: {id, file, date (printed on), uploaded, source, rows}."""
+    out = []
+    if not os.path.isdir(EXC_DIR):
+        return out
+    for m in sorted(os.listdir(EXC_DIR)):
+        d = os.path.join(EXC_DIR, m)
+        if not os.path.isdir(d) or (month and m != month):
+            continue
+        for f in sorted(os.listdir(d)):
+            try:
+                rows, printed = _parse_log(os.path.join(d, f))
+            except Exception:
+                continue
+            stamp, _, name = f.partition("__")
+            out.append({"id": f"{m}/{f}", "file": name or f, "date": printed or f"{m}-01", "uploaded": stamp,
+                        "source": "upload", "rows": rows})
+    return sorted(out, key=lambda l: (l["date"], l["uploaded"]))
+
+
+def share_logs(con):
+    """The full N7 exclusion logs found on the share, oldest first (same shape as uploaded_logs)."""
+    out = []
+    for fid, path, xd in con.execute(
+            """SELECT id, path, extract_date FROM files WHERE kinds LIKE '%exclusion%' AND nrec > 20
+               AND status IN ('ok', 'copy') AND lower(path) LIKE '%exclusion%' AND lower(path) NOT LIKE '%score%'
+               AND extract_date IS NOT NULL ORDER BY extract_date, mtime""").fetchall():
+        rows = [{"pid": p, **json.loads(d)} for p, d in
+                con.execute("SELECT pid, data FROM records WHERE kind='exclusion' AND file_id=?", (fid,))]
+        if _full_log(rows):
+            out.append({"id": f"share:{fid}", "file": os.path.basename(path), "date": xd, "uploaded": "",
+                        "source": "share", "rows": rows})
+    return out
+
+
+def save_upload(name, raw):
+    """Check and keep an uploaded N7 'Active exclusions log'; filed under the month of its 'Printed on' date."""
+    ext = os.path.splitext(name or "")[1].lower()
+    if ext not in (".xlsx", ".xlsm", ".xls"):
+        raise ValueError("Upload the N7 exclusion log as an Excel file (.xlsx).")
+    os.makedirs(EXC_DIR, exist_ok=True)
+    tmp = os.path.join(EXC_DIR, "_incoming" + ext)
+    with open(tmp, "wb") as f:
+        f.write(raw)
+    try:
+        try:
+            rows, printed = _rows_of(tmp)
+        except Exception:  # not an Excel file / damaged
+            raise ValueError("This file could not be read as Excel. Upload the N7 'Active exclusions log' as N7 saved it.")
+        if not rows:
+            raise ValueError("No exclusions found in this file. Upload the N7 'Active exclusions log' export.")
+        if not printed:
+            raise ValueError("The 'Printed on' line at the top of the N7 export is missing - upload the file as N7 "
+                             "saved it (its print date decides which month and KPIs it is for).")
+        if not _full_log(rows):
+            raise ValueError("This looks like part of a log only. Upload the full N7 'Active exclusions log' "
+                             "(selected patients: active current month).")
+        month = printed[:7]
+        d = os.path.join(EXC_DIR, month)
+        os.makedirs(d, exist_ok=True)
+        safe = re.sub(r"[^\w .()-]", "_", os.path.basename(name))[:80]
+        os.replace(tmp, os.path.join(d, f"{dt.datetime.now():%Y%m%d-%H%M%S}__{safe}"))
+        return {"month": month, "printed": printed, "file": safe, "patients": len({r["pid"] for r in rows})}
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+# exclusions added in the EMR itself (owner, 2026-12-02) - kept in the EMR's data folder, N7 is not changed
+MANUAL = os.path.join(EXC_DIR, "manual.json")
+MANUAL_KINDS = {  # kind -> (label, exclusion groups it gives)
+    "anemia": ("Anemia", ("anemia",)),
+    "dv010": ("Anemia - Hb > 12 without ESA (DSQI 010)", ("anemia", "dv010")),
+    "bmd": ("BMD (e.g. non-compliance)", ("mbd",)),
+    "ptx": ("BMD - parathyroidectomy performed", ("mbd", "ptx")),
+    "vac": ("VAC", ("vac",)),
+}
+
+
+def manual_list():
+    try:
+        with open(MANUAL, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def _manual_save(items):
+    os.makedirs(EXC_DIR, exist_ok=True)
+    tmp = MANUAL + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=1)
+    os.replace(tmp, MANUAL)
+
+
+def manual_add(pid, kind, code, text, start, until=None):
+    if not E.ID_RE.fullmatch(str(pid or "")):
+        raise ValueError("Choose a patient.")
+    if kind not in MANUAL_KINDS:
+        raise ValueError("Choose the type of exclusion.")
+    start, until = E.to_date(start), E.to_date(until) if until else None
+    if not start:
+        raise ValueError("Enter the date the exclusion is valid from.")
+    if until and until < start:
+        raise ValueError("'Valid until' is before 'valid from'.")
+    items = manual_list()
+    item = {"id": f"m{dt.datetime.now():%Y%m%d%H%M%S%f}", "pid": str(pid), "kind": kind,
+            "code": str(code or "").strip()[:40], "text": str(text or "").strip()[:300] or MANUAL_KINDS[kind][0],
+            "from": start, "until": until, "added": dt.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    items.append(item)
+    _manual_save(items)
+    return item
+
+
+def manual_delete(item_id):
+    items = manual_list()
+    keep = [x for x in items if x.get("id") != item_id]
+    if len(keep) == len(items):
+        raise ValueError("No such exclusion.")
+    _manual_save(keep)
+
+
+def delete_upload(log_id):
+    p = os.path.normpath(os.path.join(EXC_DIR, str(log_id)))
+    if not p.startswith(os.path.normpath(EXC_DIR) + os.sep) or not os.path.isfile(p):
+        raise ValueError("No such uploaded log.")
+    os.remove(p)
+
+
+def exclusion_history(con, month):
+    """Every exclusion log (share + uploads), what changed in each log of the month against the log before it,
+    and per patient and code: valid from / until, first and last log it appears in, active in the newest log."""
+    logs = sorted(share_logs(con) + uploaded_logs(), key=lambda l: (l["date"], l["uploaded"]))
+    names = {}
+    mfid, _ = E.master_file(con)
+    if mfid:
+        for p, d in con.execute("SELECT pid, data FROM records WHERE file_id=? AND kind='master'", (mfid,)):
+            names[p] = json.loads(d).get("Name_(N7)") or p
+
+    def key(r):
+        return r["pid"], str(r.get("code") or r.get("text") or "")
+
+    def item(r):
+        return {"pid": r["pid"], "name": names.get(r["pid"], r["pid"]), "code": r.get("code"), "text": r.get("text"),
+                "type": _exc_type(r), "from": r.get("from"), "until": r.get("until")}
+    changes, prev, hist = [], None, {}
+    for l in logs:
+        cur = {key(r): r for r in l["rows"]}
+        if l["date"][:7] == month:
+            changes.append({"file": l["file"], "date": l["date"], "source": l["source"], "uploaded": l["uploaded"],
+                            "prev": {"file": prev[0]["file"], "date": prev[0]["date"]} if prev else None,
+                            "added": [item(cur[k]) for k in cur if prev and k not in prev[1]],
+                            "removed": [item(prev[1][k]) for k in prev[1] if k not in cur] if prev else []})
+        for k, r in cur.items():
+            h = hist.setdefault(k, {**item(r), "first_seen": l["date"], "logs": 0})
+            h["last_seen"] = l["date"]
+            h["until"] = r.get("until") or h.get("until")
+            h["logs"] += 1
+        prev = (l, cur)
+    newest = set(prev[1]) if prev else set()
+    for k, h in hist.items():
+        h["active"] = k in newest
+        h["source"] = "N7 log"
+    today = dt.date.today().isoformat()
+    for e in manual_list():
+        h = {**item(e), "type": MANUAL_KINDS.get(e.get("kind"), ("Other",))[0], "first_seen": e.get("added", "")[:10],
+             "last_seen": "", "logs": 0, "source": "added in EMR", "id": e.get("id"),
+             "active": not e.get("until") or e["until"] >= today}
+        hist[("manual", e.get("id"))] = h
+        if (e.get("added") or "")[:7] == month:
+            changes.append({"file": "Added in the EMR", "date": e.get("added", "")[:10], "source": "manual",
+                            "uploaded": e.get("added", ""), "prev": None, "added": [h], "removed": []})
+    return {"logs": [{"file": l["file"], "date": l["date"], "source": l["source"],
+                      "patients": len({r["pid"] for r in l["rows"]})} for l in logs][-40:],
+            "newest": {"file": prev[0]["file"], "date": prev[0]["date"]} if prev else None,
+            "changes": changes,
+            "history": sorted(hist.values(), key=lambda h: (str(h["name"]).lower(), h["first_seen"]))}
+
+
 def summary(result):
     """The month without patient lists (for the multi-month trend)."""
     return {"month": result["month"], "lab_week": result["lab_week"], "has_scorecard": result.get("has_scorecard"),
-            "need_exclusion_log": result.get("need_exclusion_log"),
+            "need_exclusion_log": result.get("need_exclusion_log"), "need_bmd_log": result.get("need_bmd_log"),
             "kpis": {k["id"]: {"emr": {x: k["emr"][x] for x in ("n", "in", "pct", "met")},
                                **({"sc": {x: k["sc"][x] for x in ("n", "in", "pct", "met")}} if "sc" in k else {}),
                                **({"official": k["official"]} if "official" in k else {})}

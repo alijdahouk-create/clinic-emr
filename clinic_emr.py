@@ -327,6 +327,13 @@ class Handler(BaseHTTPRequestHandler):
             import updater
             return self.send(200, {**App.about, "update": {**updater.state, "auto": True},
                                    "analytics": analytics_authorized(), "kpi": kpi_authorized()})
+        if u.path == "/api/scorecard/exclusions":  # KPI tab, Exclusions view: logs, changes, history, EMR-added ones
+            if not kpi_authorized():
+                return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
+            import scorecard as SC
+            month = (q.get("month") or [""])[0]
+            return self.send(200, {**SC.exclusion_history(App.db(), month),
+                                   "kinds": {k: v[0] for k, v in SC.MANUAL_KINDS.items()}})
         if u.path in ("/api/scorecard", "/api/scorecard/trend"):  # monthly MOH / DSQI / Interstellar KPIs (gated)
             if not kpi_authorized():
                 return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
@@ -489,6 +496,33 @@ class Handler(BaseHTTPRequestHandler):
             # loses the key from its address) still gets in, and the key is the same after every service restart
             return self.send(200, {"ok": True}, headers={
                 "Set-Cookie": f"emr={App.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"})
+        if u.path == "/api/scorecard/exclusions":  # KPI tab: upload an N7 exclusion log / add or remove an exclusion
+            if not kpi_authorized():
+                return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
+            import base64
+            import scorecard as SC
+            act = body.get("action")
+            try:
+                if act == "upload":
+                    res = SC.save_upload(str(body.get("name") or ""), base64.b64decode(body.get("data") or ""))
+                elif act == "delete_upload":
+                    SC.delete_upload(body.get("id"))
+                    res = {"ok": True}
+                elif act == "add":
+                    res = SC.manual_add(body.get("pid"), body.get("kind"), body.get("code"), body.get("text"),
+                                        body.get("from"), body.get("until"))
+                elif act == "delete_manual":
+                    SC.manual_delete(body.get("id"))
+                    res = {"ok": True}
+                else:
+                    return self.send(400, {"error": "unknown action"})
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+            except Exception as e:  # never leave the window without an answer
+                return self.send(500, {"error": f"Could not save: {e}"})
+            with App._sc_lock:  # every month is calculated again with the new exclusions
+                App._sc = {}
+            return self.send(200, res)
         if u.path == "/api/rxcheck":  # new medicines on a prescription vs. the patient's current list (names only online)
             pid = str(body.get("pid", ""))
             new = [str(x)[:200] for x in body.get("add", []) if str(x).strip()][:30]
