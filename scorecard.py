@@ -471,6 +471,9 @@ def compute(con, month):
             "bmd_exclusion_log": bmd_log_used, "need_bmd_log": {"from": s_iso, "to": e_iso} if need_bmd_log else None,
             "over90": sum(1 for P in pop.values() if P["days"] > 90),
             "over180": sum(1 for P in pop.values() if P["days"] > 180),
+            # the patients the lab / MAP / IDWG KPIs actually use: > 90 (> 180) days AND labs in the lab week
+            "over90_lw": sum(1 for P in pop.values() if P["days"] > 90 and P["pid"] in lw_pids),
+            "over180_lw": sum(1 for P in pop.values() if P["days"] > 180 and P["pid"] in lw_pids),
             "in_lab_week": len(lw_pids), "has_scorecard": any(P["sc"] for P in pop.values()),
             "not_in_lab_week": sorted(({"pid": P["pid"], "name": P["name"], "days": P["days"]}
                                        for P in pop.values() if P["days"] > 90 and P["pid"] not in lw_pids),

@@ -1898,8 +1898,8 @@ function drawScorecard(d){
     ${excLogCard(d)}
     <div class="antiles" style="margin:0 0 12px">
       ${clinicTile("Swidi DB patients", d.patients, "in the clinic this month")}
-      ${clinicTile("> 90 days", d.over90 ?? "–", "from the 1st of the month")}
-      ${clinicTile("> 180 days", d.over180 ?? "–", "")}
+      ${clinicTile("> 90 days, in the KPIs", d.over90_lw ?? d.over90 ?? "–", d.over90_lw != null ? `of ${d.over90} &gt; 90 days (from the 1st of the month) · labs in the lab week` : "from the 1st of the month")}
+      ${clinicTile("> 180 days, in the KPIs", d.over180_lw ?? d.over180 ?? "–", d.over180_lw != null ? `of ${d.over180} &gt; 180 days · labs in the lab week` : "")}
       ${clinicTile("Labs in lab week", d.in_lab_week ?? "–", d.lab_week ? fmtD(d.lab_week[0]) + " – " + fmtD(d.lab_week[1]) : "")}
       ${clinicTile("> 90 days, no lab-week labs", nl.length, "not counted", nl.length ? "warn" : "")}
     </div>
