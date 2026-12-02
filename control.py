@@ -80,6 +80,14 @@ def analytics_on():
     return bool(n.get("analytics_all")) or E.install_id() in set(n.get("analytics") or [])
 
 
+def kpi_on():
+    """True when the author switched the clinic KPI tab on for THIS PC (separate from the HDF / BP switch)."""
+    if not installed():
+        return False
+    n = _saved().get("notice") or {}
+    return E.install_id() in set(n.get("kpi") or [])
+
+
 def check():
     """Read the latest notice. Returns True when this copy's on/off state changed."""
     state["checked"] = time.time()
@@ -105,10 +113,10 @@ def check():
     if (notice.get("issued") or "") <= ((_saved().get("notice") or {}).get("issued") or ""):
         state["result"] = "no new notice"
         return False
-    before, before_ab, before_an = blocked(), alborg_key(), analytics_on()
+    before, before_ab, before_an = blocked(), alborg_key(), (analytics_on(), kpi_on())
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump({"notice": notice, "saved": time.strftime("%Y-%m-%d %H:%M")}, f, indent=1)
-    after, after_ab, after_an = blocked(), alborg_key(), analytics_on()
+    after, after_ab, after_an = blocked(), alborg_key(), (analytics_on(), kpi_on())
     if before_ab and not after_ab:  # Al Borg switched off: remove the unlocked add-on from this PC
         import shutil
         shutil.rmtree(os.path.join(E.DATA_DIR, "alborg_addon"), ignore_errors=True)

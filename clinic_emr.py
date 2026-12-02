@@ -52,6 +52,13 @@ def alborg_authorized():
     return (not VIEWER) and (bool(control.alborg_key()) or license.allowed(E.load_settings()))
 
 
+def kpi_authorized():
+    """True when this PC may see the clinic KPI tab: the owner's own copy, or a PC the author switched KPI on for
+    from the Control panel (its own switch - hidden on every clinic PC until then)."""
+    import control, license
+    return (not VIEWER) and (control.kpi_on() or license.allowed(E.load_settings()))
+
+
 def analytics_authorized():
     """True when this PC may see the house-wide HDF / BP analytics tabs: the owner's own copy, or a PC the
     author switched on from the Control panel. The per-patient HDF / BP panels are not gated - everyone gets
@@ -319,10 +326,10 @@ class Handler(BaseHTTPRequestHandler):
                 App.about = release_check.check()
             import updater
             return self.send(200, {**App.about, "update": {**updater.state, "auto": True},
-                                   "analytics": analytics_authorized()})
+                                   "analytics": analytics_authorized(), "kpi": kpi_authorized()})
         if u.path in ("/api/scorecard", "/api/scorecard/trend"):  # monthly MOH / DSQI / Interstellar KPIs (gated)
-            if not analytics_authorized():
-                return self.send(403, {"error": "The clinic score card is not enabled on this PC"})
+            if not kpi_authorized():
+                return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
             import scorecard as SC
             with App._sc_lock:
                 ver = App.view_version()

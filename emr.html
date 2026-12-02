@@ -267,7 +267,8 @@ async function poll(){
         el.textContent = "by " + by + (a && a.ok ? " ✔" : a && a.signed ? " ✖ changed copy" : "");
         el.title = a && a.ok ? `Signed by ${by} – version ${a.version}, all ${a.files} files unchanged` : (a && a.problem) || "";
         if(a && a.signed && !a.ok) el.style.color = "#ff9a9a";
-        const an = !!(a && a.analytics); if(an !== S.analytics){ S.analytics = an; if(!an && /_all$/.test(S.cur)) S.cur = "census"; renderTabs(); } }).catch(() => { S.aboutTop = false; }); }
+        const an = !!(a && a.analytics); if(an !== S.analytics){ S.analytics = an; if(!an && /^(hdf|bp)_all$/.test(S.cur)) S.cur = "census"; renderTabs(); }
+        const kp = !!(a && a.kpi); if(kp !== S.kpi){ S.kpi = kp; if(!kp && S.cur === "sc_all") S.cur = "census"; renderTabs(); } }).catch(() => { S.aboutTop = false; }); }
     if(st.setup_needed && !S.setupShown){ S.setupShown = true; S.cur = "setup"; render(); }
     let t = st.phase;
     if(st.viewer){  // the view-only copy: say how fresh its data is
@@ -343,8 +344,8 @@ function renderTabs(){
   const t = [`<button class="wtab ${S.cur==="census"?"on":""}" data-t="census">☰ Census <span class="small muted">${S.patients.filter(p => p.core).length}</span></button>`,
     ...(alborgShown() ? [`<button class="wtab ${S.cur==="alborg"?"on":""}" data-t="alborg">🧪 Al Borg labs</button>`] : []),
     ...(S.analytics ? [`<button class="wtab ${S.cur==="hdf_all"?"on":""}" data-t="hdf_all">${ICON.hdf} HDF quality</button>`,
-                       `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">${ICON.bp} BP / MAP</button>`,
-                       `<button class="wtab ${S.cur==="sc_all"?"on":""}" data-t="sc_all">${ICON.sc} KPI</button>`] : []),
+                       `<button class="wtab ${S.cur==="bp_all"?"on":""}" data-t="bp_all">${ICON.bp} BP / MAP</button>`] : []),
+    ...(S.kpi ? [`<button class="wtab ${S.cur==="sc_all"?"on":""}" data-t="sc_all">${ICON.sc} KPI</button>`] : []),
     `<button class="wtab ${S.cur==="wecare"?"on":""}" data-t="wecare">🩺 WeCare</button>`];
   for(const pid of S.tabs){ const c = S.charts[pid]; const p = S.patients.find(p => p.pid===pid);
     t.push(`<button class="wtab ${S.cur===pid?"on":""}" data-t="${pid}">${esc((c && c.name) || (p && p.name) || pid)} <span class="x" data-x="${pid}">✕</span></button>`); }
