@@ -737,7 +737,11 @@ def emit(pid, kind, c, raw, full, section, sink):
             sink(pid, "serology", d, sname, {"test": sname, "result": g("value"), "date": d})
             return
         test, v = fix_lab(test, num(c.get("value")))
-        sink(pid, "lab", d, test, {"v": v, "t": g("output") or g("value"), "src": "repeat" if rep else "lab"})
+        rec = {"v": v, "t": g("output") or g("value"), "src": "repeat" if rep else "lab"}
+        reg = to_date(raw.get("registeredon"))  # Al Borg: order date - used to find the real sample date
+        if reg:
+            rec["reg"] = reg
+        sink(pid, "lab", d, test, rec)
     elif kind == "lab_wide":
         rep = any(h in raw for h in ("dateofrepeat", "datetodothetest"))
         d = to_date(c.get("date") or c.get("due_date") or c.get("txdate"))
@@ -1344,6 +1348,12 @@ class Scanner:
                 changed = True
         except Exception:
             st["scorecard_error"] = traceback.format_exc(limit=1)
+        try:  # Al Borg results: report date -> sample date (dialysis day between registered and reported)
+            st["phase"] = "dating Al Borg samples"
+            if alborg_sample_dates(con):
+                changed = True
+        except Exception:
+            st["alborg_dates_error"] = traceback.format_exc(limit=1)
         try:  # read inside documents whose names don't say what they are (time-boxed, continues next pass)
             st["phase"] = "reading document contents"
             if read_doc_contents(con, budget_s=240, state=st):
@@ -1971,6 +1981,89 @@ def score_card_labs(con, budget_s=180):
         con.commit()
         changed = changed or bool(vals)
     return changed
+
+
+SCHEDULE_DAYS = {"sat": (5, 0, 2), "sun": (6, 1, 3)}  # date.weekday(): Sat-Mon-Wed / Sun-Tue-Thu
+
+
+def alborg_sample_dates(con, commit=True):
+    """Al Borg reports carry 'Registered on' (the order - can be days before the sample) and 'Reported on' (after it),
+    never the sample date itself. Each Al Borg result is re-dated to its SAMPLE day (owner rule, 2026-12-01):
+      1. the window is Registered on .. Reported on (no registered date: the 5 days before the report);
+      2. the sample was drawn on one of the patient's dialysis days in that window: real sessions from the treatment
+         log when posted, otherwise the patient's schedule (Swidi DB day / shift: Sat-Mon-Wed or Sun-Tue-Thu);
+      3. one day -> that day; several -> the one inside that month's lab week, else the last on or before the report;
+         none -> the report date, flagged 'sd': 'unconfirmed'.
+    The report date stays in the record ('rep') so this is re-done every pass (a treatment log posted later
+    corrects the date by itself). Returns True if any date changed."""
+    s = load_settings()
+    ab = os.path.normcase(s.get("alborg_file") or "")
+    if not ab:
+        return False
+    fids = [fid for fid, path in con.execute("SELECT id, path FROM files") if os.path.normcase(path) == ab]
+    if not fids:
+        return False
+    rows = con.execute(f"SELECT rowid, pid, date, data FROM records WHERE kind='lab' AND file_id IN "
+                       f"({','.join('?' * len(fids))})", fids).fetchall()
+    if not rows:
+        return False
+    recs = [(rid, p, d, json.loads(data)) for rid, p, d, data in rows]
+    reported = lambda rec, d: (rec.get("rep") or d or "")[:10]
+    lo_all = min(reported(r, d) for _, _, d, r in recs if reported(r, d))
+    lo_all = (dt.date.fromisoformat(lo_all) - dt.timedelta(days=10)).isoformat()
+    pids = {p for _, p, _, _ in recs}
+    sess = {}
+    for p, d in con.execute("SELECT r.pid, r.date FROM records r INDEXED BY ix_rec_kind "
+                            "WHERE r.kind='session' AND r.date >= ?", (lo_all,)):
+        if p in pids and d:
+            sess.setdefault(p, set()).add(d[:10])
+    sched = {}
+    mfid, _ = master_file(con)
+    if mfid:
+        for p, data in con.execute("SELECT pid, data FROM records WHERE file_id=? AND kind='master'", (mfid,)):
+            if p in pids:
+                r = json.loads(data)
+                txt = f"{r.get('Day') or ''} {r.get('Shift') or ''}".strip().lower()[:3]
+                if txt in SCHEDULE_DAYS:
+                    sched[p] = SCHEDULE_DAYS[txt]
+    weeks = {}
+
+    def lab_week_of(day):
+        m = day[:7]
+        if m not in weeks:
+            import scorecard  # lazy: scorecard imports this module
+            w = scorecard.lab_week(con, m)
+            weeks[m] = (w[0].isoformat(), w[1].isoformat()) if w else None
+        return weeks[m]
+
+    upd = []
+    for rid, p, d, rec in recs:
+        rep = reported(rec, d)
+        if not rep:
+            continue
+        reg = (rec.get("reg") or "")[:10]
+        hi = rep
+        lo = reg if reg and reg <= rep else (dt.date.fromisoformat(rep) - dt.timedelta(days=5)).isoformat()
+        cands, how = sorted(x for x in sess.get(p, ()) if lo <= x <= hi), "session"
+        if not cands and p in sched:
+            day0, cands, how = dt.date.fromisoformat(lo), [], "schedule"
+            while day0.isoformat() <= hi:
+                if day0.weekday() in sched[p]:
+                    cands.append(day0.isoformat())
+                day0 += dt.timedelta(days=1)
+        if cands:
+            inweek = [x for x in cands if (lambda w: w and w[0] <= x <= w[1])(lab_week_of(x))]
+            new = (inweek or cands)[-1]
+        else:
+            new, how = rep, "unconfirmed"
+        if new != (d or "")[:10] or rec.get("sd") != how or "rep" not in rec:
+            rec.update(rep=rep, sd=how)
+            upd.append((new, json.dumps(rec), rid))
+    if upd:
+        con.executemany("UPDATE records SET date=?, data=? WHERE rowid=?", upd)
+        if commit:
+            con.commit()
+    return bool(upd)
 
 
 def master_file(con):

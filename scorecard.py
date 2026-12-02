@@ -7,15 +7,21 @@ Rules (owner, 2026-12-01), modelled on 'Score card 2026 - mode_current.xlsx' she
     definition says 180 days (corrected Ca, phosphorus, iPTH, albumin): > 180 days.
   * Lab week = the Monday-Sunday week of the month with the most haemoglobin draws (the clinic draws monthly
     labs in one week). A patient counts only if their labs were drawn in that week.
-  * The value is 'post repeat', as in the score card: results count from the start of the lab week to the end
-    of the month, and a later repeat replaces the lab-week result. iPTH is quarterly: the same window in each
-    of the last 3 months, latest result wins.
+  * The value is 'post repeat': results count from the start of the lab week, and a later repeat replaces the
+    lab-week result. MOH: repeats count up to the END OF THE MONTH. DaVita (DSQI / Interstellar): repeats count
+    only up to the SUNDAY of the lab week. iPTH is quarterly (reported Mar / Jun / Sep / Dec): the same window
+    in each of the last 3 months, latest result wins.
+  * MAP / IDWG (owner rules): DSQI post-MAP = every session of the month of the >90-day patients who attended
+    the lab week; MOH MAP = each patient's average post-MAP over their lab-week sessions only; MOH IDWG = each
+    patient's average IDWG over their lab-week sessions, IDWG = (pre-weight - post-weight of the PREVIOUS
+    session) / dry weight x 100 (the first lab-week session uses the session before the lab week).
   * An exclusion only removes a patient who is OUT of target (in-target excluded patients still count),
     except vascular-access KPIs, where VAC-excluded patients leave the denominator (MOH wording).
   * The score card column for a past month applies the same rules to the values in that month's score card
     workbook (src 'scorecard'), so the two can be compared side by side.
 """
 import datetime as dt
+import os
 import json
 import math
 import re
@@ -27,10 +33,16 @@ import emr_core as E
 # month's sessions) | access (AVF/AVG share) | cvc / cvc_pending (CVC share, lower is better) |
 # conv (HDF sessions >= 23 L) | missing (share of lab-week patients with a missing core lab, lower is better)
 R = lambda **k: {"lo": None, "hi": None, "gt": False, "days": 90, "exc": None, "target": None, "better": "up",
-                 "mode": None, "kind": "lab", "quarterly": False, **k}
+                 "mode": None, "kind": "lab", "quarterly": False, "den": None, **k}
+# Exclusions, targets and denominators follow the score card's '>90 (MAIN) post_rep' tab formulas (cell cited):
+#   exc 'anemia' = any Hb exclusion ('Hb exc' column), 'dv010' = only DVEXCLUSION_010 (Hb > 12 without ESA, the text
+#   the DaVita formulas SEARCH for), 'mbd' = any BMD exclusion ('PTH exc' column), 'ptx' = only "Parathyroidectomy
+#   performed"; an exclusion removes a patient only when OUT of range.  den='all': the formula's denominator counts
+#   every patient (ID<>""), so a missing result counts as not in target; otherwise only patients with a result.
 RULES = [
-    # ---- MOH (MOH EXTERNAL sheet) ----
-    R(id="m_hb", std="MOH", name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="anemia", target=.85),
+    # ---- MOH ----
+    R(id="m_hb", std="MOH", name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="anemia", target=.85,
+      den="all"),  # X8
     R(id="m_tsat", std="MOH", name="TSAT 20–40 %", test="Transferrin Saturation", lo=20, hi=40, exc="anemia"),
     R(id="m_ferr", std="MOH", name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia"),
     R(id="m_ktv", std="MOH", name="Kt/V ≥ 1.4", test="Kt/V", lo=1.4, target=.85),
@@ -43,35 +55,42 @@ RULES = [
       exc="mbd", target=.85),
     R(id="m_pth", std="MOH", name="iPTH 150–600 pg/ml (>180 d, quarterly)", test="PTH", lo=150, hi=600, days=180,
       exc="mbd", target=.85, quarterly=True),
-    R(id="m_alb", std="MOH", name="Albumin > 3.5 g/dl (>180 d)", test="Albumin", lo=3.5, gt=True, days=180, target=.85),
-    # ---- DaVita BALANCED DSQI ----
+    R(id="m_alb", std="MOH", name="Albumin > 3.5 g/dl (>180 d)", test="Albumin", lo=3.5, gt=True, days=180, target=.85,
+      den="all"),  # X9
+    # ---- DaVita (score card 'davita' rows) ----
+    R(id="d_hb", std="DSQI", name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="dv010", target=.82,
+      den="all"),  # X4
     R(id="d_map", std="DSQI", name="Post-MAP ≤ 105 (all sessions of the month)", test=None, kind="map_sessions", hi=105,
       target=.80),
-    # score card '>90 (MAIN) post_rep' X5: "ferritin davita (200-600) 60%", Hb exclusion applied
-    R(id="d_ferr", std="DSQI", name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia", target=.60),
+    R(id="d_ferr", std="DSQI", name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="dv010", target=.60,
+      den="all"),  # X5
+    R(id="d_tsat", std="DSQI", name="TSAT 20–50 %", test="Transferrin Saturation", lo=20, hi=50, target=.82),  # X15
     R(id="d_pth", std="DSQI", name="iPTH 150–600 pg/ml (quarterly)", test="PTH", lo=150, hi=600, exc="ptx", target=.75,
-      quarterly=True),
-    R(id="d_alb", std="DSQI", name="Albumin ≥ 3.5 g/dl", test="Albumin", lo=3.5, target=.95),
-    R(id="d_k", std="DSQI", name="Potassium 3.5–5.5 mmol/l", test="Potassium", lo=3.5, hi=5.5, target=.85),
+      quarterly=True),  # X17
+    R(id="d_alb", std="DSQI", name="Albumin ≥ 3.5 g/dl", test="Albumin", lo=3.5, target=.95),  # X14
+    R(id="d_k", std="DSQI", name="Potassium 3.5–5.5 mmol/l", test="Potassium", lo=3.5, hi=5.5, target=.85),  # X16
+    R(id="d_cca", std="DSQI", name="Corrected Ca ≤ 10.2 mg/dl", test="Calcium (Corrected)", hi=10.2, target=.85),  # X19
+    R(id="d_po4", std="DSQI", name="Phosphorus ≤ 5.5 mg/dl", test="Phosphorus", hi=5.5, target=.85),  # X20
     R(id="d_cvcp", std="DSQI", name="Pending CVC (CVC, no VAC exclusion)", test=None, kind="cvc_pending", target=.05,
       better="down"),
 ]
-for _m, _ktv, _po4, _cvc in (("HD", .92, .82, .28), ("HDF", .95, .80, .10)):
+# HD block (X29-X49) / HDF block (X55-X74) of the post_rep tab
+for _m, _ktv, _po4, _cvc, _alb in (("HD", .92, .82, .28, .85), ("HDF", .95, .80, .09, .95)):
     _s = f"Interstellar {_m}"
     RULES += [
-        R(id=f"{_m}_hb", std=_s, mode=_m, name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="anemia",
-          target=.80),
-        R(id=f"{_m}_ktv", std=_s, mode=_m, name="Kt/V ≥ 1.3", test="Kt/V", lo=1.3, target=_ktv),
-        R(id=f"{_m}_po4", std=_s, mode=_m, name="Phosphorus ≤ 5.5 mg/dl", test="Phosphorus", hi=5.5, target=_po4),
+        R(id=f"{_m}_hb", std=_s, mode=_m, name="Hemoglobin 10–12 g/dl", test="Hemoglobin", lo=10, hi=12, exc="dv010",
+          target=.80, den="all"),  # X30 / X56
+        R(id=f"{_m}_ktv", std=_s, mode=_m, name="Kt/V ≥ 1.3", test="Kt/V", lo=1.3, target=_ktv),  # X33 / X59
+        R(id=f"{_m}_po4", std=_s, mode=_m, name="Phosphorus ≤ 5.5 mg/dl", test="Phosphorus", hi=5.5, target=_po4),  # X35 / X67
         R(id=f"{_m}_tsat", std=_s, mode=_m, name="TSAT 20–50 %", test="Transferrin Saturation", lo=20, hi=50,
-          exc="anemia"),
-        R(id=f"{_m}_ferr", std=_s, mode=_m, name="Ferritin 200–600 ng/ml", test="Ferritin", lo=200, hi=600, exc="anemia"),
+          target=.82),  # X41 / X62 - no exclusion in the formula
         R(id=f"{_m}_cca", std=_s, mode=_m, name="Corrected Ca ≤ 10.2 mg/dl", test="Calcium (Corrected)", hi=10.2,
-          exc="ptx"),
+          exc="ptx", target=.85),  # X43 / X71: 'exc performed'
         R(id=f"{_m}_pth", std=_s, mode=_m, name="iPTH 150–600 pg/ml (quarterly)", test="PTH", lo=150, hi=600,
-          quarterly=True),
-        R(id=f"{_m}_alb", std=_s, mode=_m, name="Albumin ≥ 3.5 g/dl", test="Albumin", lo=3.5),
-        R(id=f"{_m}_k", std=_s, mode=_m, name="Potassium 3.5–5.5 mmol/l", test="Potassium", lo=3.5, hi=5.5),
+          exc="ptx", quarterly=True),  # X40 / X66: 'exc: performed'
+        R(id=f"{_m}_alb", std=_s, mode=_m, name="Albumin ≥ 3.5 g/dl", test="Albumin", lo=3.5, target=_alb),  # X37 / X65
+        R(id=f"{_m}_k", std=_s, mode=_m, name="Potassium 3.5–5.5 mmol/l", test="Potassium", lo=3.5, hi=5.5,
+          target=.85),  # X39 / X64
         R(id=f"{_m}_cvc", std=_s, mode=_m, name="CVC as primary access", test=None, kind="cvc", target=_cvc,
           better="down"),
         R(id=f"{_m}_miss", std=_s, mode=_m, name="Missing lab tests", test=None, kind="missing", target=.025,
@@ -80,6 +99,52 @@ for _m, _ktv, _po4, _cvc in (("HD", .92, .82, .28), ("HDF", .95, .80, .10)):
     if _m == "HDF":
         RULES.append(R(id="HDF_conv", std=_s, mode="HDF", name="HDF sessions with convection volume ≥ 23 L",
                        test=None, kind="conv", lo=23, target=.90))
+
+DESC = {
+    "m_hb": "Patients >90 days with Hb 10–12 g/dl ÷ all >90-day lab-week patients (a missing Hb counts as not in target). Any anemia exclusion removes a patient only when out of range.",
+    "m_tsat": "Patients >90 days with TSAT 20–40 % ÷ all >90-day patients with a lab-week TSAT (anemia exclusion removes out-of-range only).",
+    "m_ferr": "Patients >90 days with ferritin 200–600 ng/ml ÷ all >90-day patients with a lab-week ferritin (anemia exclusion removes out-of-range only).",
+    "m_ktv": "Patients >90 days with Kt/V ≥ 1.4 ÷ all >90-day patients with a lab-week Kt/V.",
+    "m_idwg": "Patients >90 days whose average IDWG over their lab-week sessions is < 4 %. IDWG = (pre-weight − post-weight of the previous session) ÷ dry weight × 100; the first lab-week session uses the last session before the lab week.",
+    "m_map": "Patients >90 days whose average post-dialysis MAP over their lab-week sessions is ≤ 105 mmHg. MAP = (systolic + 2 × diastolic) ÷ 3.",
+    "m_avf": "Patients >90 days whose primary access (newest Access Grading / Access-on-Machine) is an AVF or AVG ÷ all >90-day patients, VAC-excluded patients left out.",
+    "m_cca": "Patients >180 days with corrected Ca 8.42–10 mg/dl ÷ all >180-day patients with a result (BMD exclusion removes out-of-range only).",
+    "m_po4": "Patients >180 days with phosphorus 2.5–5.5 mg/dl ÷ all >180-day patients with a result (BMD exclusion removes out-of-range only).",
+    "m_pth": "Quarterly (Mar, Jun, Sep, Dec). Patients >180 days with iPTH 150–600 pg/ml ÷ all >180-day patients with an iPTH in the last 3 months (BMD exclusion removes out-of-range only).",
+    "m_alb": "Patients >180 days with albumin > 3.5 g/dl (35 g/l) ÷ all >180-day lab-week patients (a missing albumin counts as not in target). No exclusion.",
+    "d_hb": "Patients >90 days with Hb 10–12 g/dl ÷ all >90-day lab-week patients (a missing Hb counts as not in target; repeats up to the lab-week Sunday). Only exclusion code 010 (Hb > 12 without ESA) removes an out-of-range patient.",
+    "d_tsat": "Patients >90 days with TSAT 20–50 % ÷ all with a lab-week TSAT (repeats up to the lab-week Sunday). No exclusion.",
+    "d_cca": "Patients >90 days with corrected Ca ≤ 10.2 mg/dl ÷ all with a result (repeats up to the lab-week Sunday). No exclusion.",
+    "d_po4": "Patients >90 days with phosphorus ≤ 5.5 mg/dl ÷ all with a result (repeats up to the lab-week Sunday). No exclusion.",
+    "d_map": "All sessions of the month of the >90-day patients who attended the lab week: sessions with post-MAP ≤ 105 ÷ all their sessions.",
+    "d_ferr": "Patients >90 days with ferritin 200–600 ng/ml ÷ all >90-day lab-week patients (a missing ferritin counts as not in target; repeats up to the lab-week Sunday). Only exclusion code 010 (Hb > 12 without ESA) removes an out-of-range patient.",
+    "d_pth": "Quarterly. Patients >90 days with iPTH 150–600 pg/ml ÷ all >90-day patients with an iPTH; only 'parathyroidectomy performed' removes an out-of-range patient.",
+    "d_alb": "Patients >90 days with albumin ≥ 3.5 g/dl ÷ all >90-day patients with a lab-week albumin (repeats up to the lab-week Sunday).",
+    "d_k": "Patients >90 days with potassium 3.5–5.5 mmol/l ÷ all >90-day patients with a lab-week potassium (repeats up to the lab-week Sunday).",
+    "d_cvcp": "Patients >90 days on a CVC with no active VAC exclusion ÷ all >90-day patients with a known access. Lower is better.",
+    "hb": "{m} patients >90 days with Hb 10–12 g/dl ÷ all {m} >90-day lab-week patients (a missing Hb counts as not in target; repeats up to the lab-week Sunday). Only exclusion code 010 (Hb > 12 without ESA) removes an out-of-range patient.",
+    "ktv": "{m} patients >90 days with Kt/V ≥ 1.3 ÷ all {m} >90-day patients with a lab-week Kt/V.",
+    "po4": "{m} patients >90 days with phosphorus ≤ 5.5 mg/dl ÷ all {m} >90-day patients with a lab-week phosphorus.",
+    "tsat": "{m} patients >90 days with TSAT 20–50 % ÷ all with a lab-week TSAT. No exclusion.",
+    "ferr": "{m} patients >90 days with ferritin 200–600 ng/ml ÷ all with a lab-week ferritin (only exclusion code 010 removes an out-of-range patient).",
+    "cca": "{m} patients >90 days with corrected Ca ≤ 10.2 mg/dl ÷ all with a result ('parathyroidectomy performed' removes out-of-range only).",
+    "pth": "Quarterly. {m} patients >90 days with iPTH 150–600 pg/ml ÷ all with an iPTH in the last 3 months; only 'parathyroidectomy performed' removes an out-of-range patient.",
+    "alb": "{m} patients >90 days with albumin ≥ 3.5 g/dl ÷ all with a lab-week albumin.",
+    "k": "{m} patients >90 days with potassium 3.5–5.5 mmol/l ÷ all with a lab-week potassium.",
+    "cvc": "{m} patients >90 days with a CVC as primary access ÷ all {m} >90-day patients with a known access. Lower is better.",
+    "miss": "{m} lab-week patients >90 days missing Hb, albumin, phosphorus, potassium or corrected Ca ÷ all {m} lab-week patients. Lower is better.",
+    "conv": "HDF sessions of the month with convection volume (UF + substitution) ≥ 23 L ÷ all HDF sessions of >90-day HDF patients.",
+}
+for _r in RULES:
+    _key = _r["id"] if _r["id"] in DESC else _r["id"].split("_", 1)[1]
+    _r["desc"] = DESC.get(_key, "").format(m=_r["mode"] or "")
+
+# rows filled BLACK in the post_rep tab = no longer required in the score (owner, 2026-12-01): still calculated,
+# hidden by default, kept for future use (the KPI tab has a switch to show them)
+NOT_REQUIRED = {"d_hb", "d_tsat", "d_cca", "d_po4"} |{f"{m}_{k}" for m in ("HD", "HDF")
+                                               for k in ("tsat", "cca", "pth", "alb", "k", "cvc", "miss")}
+for _r in RULES:
+    _r["hidden"] = _r["id"] in NOT_REQUIRED
 
 CORE = ("Hemoglobin", "Albumin", "Phosphorus", "Potassium", "Ferritin", "Transferrin Saturation", "Calcium (Corrected)")
 TESTS = sorted({r["test"] for r in RULES if r["test"]} | {"Calcium", "Albumin"})
@@ -175,7 +240,7 @@ def compute(con, month):
         if not st.startswith("active") and (not ended or ended < s_iso):
             continue  # left before this month
         pop[p] = {"pid": p, "name": r.get("Name_(N7)") or p, "days": (start - dt.date.fromisoformat(joined)).days,
-                  "db_mod": str(r.get("HDF") or "").strip().upper(), "excl": set(), "vals": {}, "sc": {}}
+                  "db_mod": str(r.get("HDF") or "").strip().upper(), "excl": set(), "vals": {}, "vals_dv": {}, "sc": {}}
     if not pop:
         return {"month": month, "lab_week": None, "kpis": [], "patients": 0, "note": "No Swidi DB master list."}
     pids = tuple(pop)
@@ -198,46 +263,77 @@ def compute(con, month):
     # results count from the START of the lab week to the end of that month (owner rule = the score card's
     # 'post repeat'): the lab-week draw, replaced by a later repeat if there is one. For quarterly iPTH the same
     # window in each of the last 3 months. Attendance = a first lab drawn inside the lab week itself.
-    windows = {}
+    windows = {}  # month -> (lab-week Monday, lab-week Sunday)
     for back in range(3):
         y, mo = start.year, start.month - back
         while mo < 1:
             y, mo = y - 1, mo + 12
         w = lw if back == 0 else lab_week(con, f"{y}-{mo:02d}")
         if w:
-            windows[f"{y}-{mo:02d}"] = w[0].isoformat()
-    from_week = lambda d: bool(windows.get(d[:7])) and d[:10] >= windows[d[:7]]
+            windows[f"{y}-{mo:02d}"] = (w[0].isoformat(), w[1].isoformat())
     for p, rows in rows_by.items():
-        best = {}
+        best = {"vals": {}, "vals_dv": {}}  # MOH: repeats to month end; DaVita: repeats to the lab-week Sunday
         for x in E.pick_labs(rows):
             d, test = x["date"], x["test"]
-            if test not in TESTS or x.get("month_only") or not from_week(d):
+            w = windows.get(d[:7])
+            if test not in TESTS or x.get("month_only") or not w or d[:10] < w[0]:
                 continue
             q = next((r for r in RULES if r["test"] == test and r["quarterly"]), None)
             if d[:7] != month and not q:
                 continue
             if test in CORE and lw and lw[0].isoformat() <= d[:10] <= lw[1].isoformat():
                 lw_pids.add(p)
-            rank = (d, x["row"][5], x["row"][6])  # post repeat: the latest result from the lab week on; same day -> newest workbook
-            if test not in best or rank > best[test][0]:
-                best[test] = (rank, x["v"], d)
-        for test, (_, v, d) in best.items():
-            pop[p]["vals"][test] = (v, d)
-    for P in pop.values():  # corrected Ca when only Ca + albumin were reported (same rule as the chart)
-        for src in ("vals", "sc"):
+                if not pop[p].get("draw") or d[:10] < pop[p]["draw"]:
+                    pop[p]["draw"] = d[:10]
+            rank = (d, x["row"][5], x["row"][6])  # post repeat: latest result wins; same day -> newest workbook
+            for key, ok in (("vals", True), ("vals_dv", d[:10] <= w[1])):
+                if ok and (test not in best[key] or rank > best[key][test][0]):
+                    best[key][test] = (rank, x["v"], d)
+        for key in ("vals", "vals_dv"):
+            for test, (_, v, d) in best[key].items():
+                pop[p][key][test] = (v, d)
+    # a test with no N7 / Al Borg result this month: the month's score card value, as the chart does
+    # (e.g. Sept 2026: 7 patients' Hb is missing from the N7 Result extract but is in the score card)
+    for P in pop.values():
+        for test, v in P["sc"].items():
+            for key in ("vals", "vals_dv"):
+                if test not in P[key] and v is not None:
+                    P[key][test] = (v, f"{month}-01")
+    # corrected Ca, as the score card does it: Ca + 0.8 x (4 - albumin) when albumin < 4, else Ca itself.
+    # N7 reports 'Calcium (Corrected)' only with the first draw, so when Ca or albumin was REPEATED later
+    # (or no corrected value exists) it is recalculated from the latest Ca and the latest albumin.
+    corr = lambda ca, alb: round(ca + 0.8 * (4 - alb), 2) if alb < 4 else ca
+    for P in pop.values():
+        for src in ("vals", "vals_dv"):
             vv = P[src]
-            g = (lambda t: vv[t][0] if src == "vals" and t in vv else vv.get(t) if src == "sc" else None)
-            if "Calcium (Corrected)" not in vv and g("Calcium") is not None and g("Albumin") is not None:
-                c = round(g("Calcium") + 0.8 * (4 - g("Albumin")), 2)
-                vv["Calcium (Corrected)"] = (c, None) if src == "vals" else c
+            ca, alb, cc = vv.get("Calcium"), vv.get("Albumin"), vv.get("Calcium (Corrected)")
+            if ca and alb and ca[0] is not None and alb[0] is not None:
+                if cc is None or not cc[1] or max(ca[1] or "", alb[1] or "") > cc[1]:
+                    vv["Calcium (Corrected)"] = (corr(ca[0], alb[0]), max(ca[1] or "", alb[1] or ""))
+        vv = P["sc"]  # the score card's own values: same rule when it has no corrected column
+        if "Calcium (Corrected)" not in vv and vv.get("Calcium") is not None and vv.get("Albumin") is not None:
+            vv["Calcium (Corrected)"] = corr(vv["Calcium"], vv["Albumin"])
 
-    # --- exclusions active in the month (newest exclusion log for the current month) ---
-    log_path, log_date = E.latest_exclusion_log(con)
-    current = month >= (log_date or "")[:7]
+    # --- exclusions: the month's own exclusion log - the first full N7 exclusion log saved after the lab week
+    # (Sept 2026: exclusion_16-sept, Oct: active exclusion log 12-10, Nov: exclusion log v1 16-11 - each matches
+    # that month's score card 'Hb exc' / 'PTH exc' columns); none in the month -> the newest log before it ---
+    logs = con.execute("""SELECT id, path, extract_date FROM files WHERE kinds LIKE '%exclusion%' AND nrec > 20
+                          AND lower(path) LIKE '%exclusion%' AND lower(path) NOT LIKE '%score%'
+                          AND extract_date <= ? ORDER BY extract_date, mtime""", (e_iso,)).fetchall()
+    usable = [l for l in logs if con.execute(
+        f"SELECT count(*) FROM records WHERE kind='exclusion' AND file_id=? AND pid IN ({ph})", (l[0], *pids)).fetchone()[0] >= 10]
+    # the latest full log saved in the week AFTER the lab week (Mon-Sun); none -> the first one after that week;
+    # none -> the newest log before (Sept 2026: 16-9; Oct: 12-10; Nov: 14-11 is empty -> 16-11)
+    nxt_lo = (lw[1] + dt.timedelta(days=1)).isoformat() if lw else None
+    nxt_hi = (lw[1] + dt.timedelta(days=7)).isoformat() if lw else None
+    week_after = [l for l in usable if nxt_lo and nxt_lo <= (l[2] or "")[:10] <= nxt_hi]
+    later = [l for l in usable if nxt_hi and (l[2] or "")[:10] > nxt_hi]
+    log = week_after[-1] if week_after else (later[0] if later else (usable[-1] if usable else None))
+    log_used = {"file": os.path.basename(log[1]), "date": log[2]} if log else None
     for p, data, path in con.execute(
             f"SELECT r.pid, r.data, f.path FROM records r JOIN files f ON f.id=r.file_id "
             f"WHERE r.kind='exclusion' AND r.pid IN ({ph})", pids):
-        if current and log_path and path != log_path:
+        if log and path != log[1]:
             continue
         e = json.loads(data)
         if (e.get("from") or "") <= e_iso and (not e.get("until") or e["until"] in ("None", "") or e["until"] >= s_iso):
@@ -245,8 +341,10 @@ def compute(con, month):
             txt = f"{e.get('code') or ''} {e.get('text') or ''}".lower()
             if "parathyroidectomy" in txt and re.search(r"perform|done|post", txt):
                 g.add("ptx")
+            if re.search(r"exclusion_?0*10\b", txt) or "haemoglobin above 12" in txt or "hemoglobin above 12" in txt:
+                g.add("dv010")  # DVEXCLUSION_010: Hb > 12 without ESA - the only exclusion DaVita applies to anemia KPIs
             pop[p]["excl"].update(g)
-    for p, r in master.items():
+    for p, r in (master.items() if not log else ()):  # Swidi DB exclusion columns only when no log exists
         if p in pop:
             if str(r.get("MBD_ex_DMT") or r.get("my exclusion") or "").strip() not in ("", "0"):
                 pop[p]["excl"].add("mbd")
@@ -257,22 +355,38 @@ def compute(con, month):
 
     # --- the month's sessions: modality, post-MAP, IDWG, convection volume ---
     srows = {}
+    pre_iso = (start - dt.timedelta(days=14)).isoformat()
     for p, d, k, data, fid, path, xd, mtime in con.execute(
             f"""SELECT r.pid, r.date, r.k, r.data, f.id, f.path, f.extract_date, f.mtime
                 FROM records r INDEXED BY ix_rec_kind JOIN files f ON f.id=r.file_id
-                WHERE r.kind='session' AND r.date >= ? AND r.date <= ?""", (s_iso, e_iso + "~")):
+                WHERE r.kind='session' AND r.date >= ? AND r.date <= ?""", (pre_iso, e_iso + "~")):
         if p in pop:
             srows.setdefault(p, []).append((d, k, json.loads(data), fid, path, xd or "", mtime))
+    lw_lo, lw_hi = (lw[0].isoformat(), lw[1].isoformat()) if lw else ("9", "0")
     for p, rs in srows.items():
-        ss = E.build_sessions(rs)
+        every = sorted(E.build_sessions(rs), key=lambda s: (s["date"], s.get("start") or ""))
+        ss = [s for s in every if s["date"] >= s_iso]
         P = pop[p]
         P["sessions"] = ss
-        hdf = sum(1 for s in ss if s["m"]["hdf"])
-        P["mode"] = "HDF" if hdf * 2 > len(ss) else "HD"
+        P["lw_sess"] = [s for s in ss if lw_lo <= s["date"][:10] <= lw_hi]
+        # IDWG per lab-week session = (pre-weight - post-weight of the previous session) / dry weight x 100
+        idwg = []
+        for i, s in enumerate(every):
+            if not (lw_lo <= s["date"][:10] <= lw_hi) or i == 0:
+                continue
+            pre, prev_post, dry = E.num(s.get("pre_wt")), E.num(every[i - 1].get("post_wt")), E.num(s.get("dry_wt"))
+            if pre is not None and prev_post is not None and dry:
+                idwg.append((pre - prev_post) / dry * 100)
+        P["lw_idwg"] = idwg
+        on_draw = [s for s in ss if P.get("draw") and s["date"][:10] == P["draw"]]
+        basis = on_draw[:1] or P["lw_sess"] or ss  # mode at the time of the labs, as the score card
+        P["mode"] = "HDF" if sum(1 for s in basis if s["m"]["hdf"]) * 2 > len(basis) else "HD"
     for P in pop.values():
         if "mode" not in P:
             P["mode"] = "HDF" if P["db_mod"].startswith("HDF") else "HD"
         P.setdefault("sessions", [])
+        P.setdefault("lw_sess", [])
+        P.setdefault("lw_idwg", [])
 
     # --- primary access at month end: newest Access Grading, else Access-on-Machine (never the Swidi DB) ---
     acc = {}
@@ -300,6 +414,8 @@ def compute(con, month):
             return False
         if rule["kind"] in ("lab", "missing"):
             return (bool(P["sc"]) if sc else P["pid"] in lw_pids)
+        if rule["kind"] in ("map_sessions", "map_avg", "idwg"):  # only patients who attended the lab week
+            return P["pid"] in lw_pids
         return True
 
     out = []
@@ -314,8 +430,10 @@ def compute(con, month):
             res["sc"] = _calc(rule, [P for P in pop.values() if eligible(P, rule, True)], True)
         out.append({**{k: v for k, v in rule.items()}, **res})
     repeat_candidates(con, out, month)
+    bmd = bmd_exclusion_plan(out, pop, lw_pids)
     lw_out = [lw[0].isoformat(), lw[1].isoformat()] if lw else None
-    return {"month": month, "lab_week": lw_out, "kpis": out, "patients": len(pop),
+    return {"month": month, "lab_week": lw_out, "kpis": out, "patients": len(pop), "bmd_plan": bmd,
+            "exclusion_log": log_used,
             "over90": sum(1 for P in pop.values() if P["days"] > 90),
             "over180": sum(1 for P in pop.values() if P["days"] > 180),
             "in_lab_week": len(lw_pids), "has_scorecard": any(P["sc"] for P in pop.values()),
@@ -331,11 +449,12 @@ def _calc(rule, pts, sc):
     for P in pts:
         row = {"pid": P["pid"], "name": P["name"], "days": P["days"], "mode": P["mode"]}
         if k == "lab":
-            v = P["sc"].get(rule["test"]) if sc else (P["vals"].get(rule["test"]) or (None, None))[0]
+            src = "vals" if rule["std"] == "MOH" else "vals_dv"
+            v = P["sc"].get(rule["test"]) if sc else (P[src].get(rule["test"]) or (None, None))[0]
             row["v"], row["state"] = v, _state(rule, v, P["excl"])
         elif k in ("map_avg", "idwg"):
-            key = "map_post" if k == "map_avg" else "idwg"
-            xs = [s["m"][key] for s in P["sessions"] if s["m"].get(key) is not None]
+            xs = [s["m"]["map_post"] for s in P["lw_sess"] if s["m"].get("map_post") is not None] if k == "map_avg" \
+                else P["lw_idwg"]
             v = round(sum(xs) / len(xs), 1) if xs else None
             ok = v is not None and (v <= rule["hi"] if k == "map_avg" else v < rule["hi"])
             row["v"], row["state"] = v, ("missing" if v is None else "in" if ok else "out")
@@ -362,7 +481,7 @@ def _calc(rule, pts, sc):
                 row["state"] = "out" if a == "CVC" and "vac" not in P["excl"] else "in"
         elif k == "missing":
             miss = [t for t in ("Hemoglobin", "Albumin", "Phosphorus", "Potassium", "Calcium (Corrected)")
-                    if (P["sc"].get(t) if sc else (P["vals"].get(t) or (None,))[0]) is None]
+                    if (P["sc"].get(t) if sc else (P["vals_dv"].get(t) or (None,))[0]) is None]
             row["v"] = ", ".join(miss)
             row["state"] = "out" if miss else "in"
         rows.append(row)
@@ -375,8 +494,8 @@ def _calc(rule, pts, sc):
     elif k in ("cvc", "cvc_pending", "missing"):  # share of patients that are 'out' (lower is better)
         known = [r for r in rows if r["state"] != "missing"]
         n, n_in = len(known), sum(1 for r in known if r["state"] == "out")
-    else:
-        n = sum(1 for r in rows if r["state"] in ("in", "out"))
+    else:  # den='all' (score card formula counts every patient): a missing result counts as not in target
+        n = sum(1 for r in rows if r["state"] in ("in", "out") or (rule.get("den") == "all" and r["state"] == "missing"))
         n_in = sum(1 for r in rows if r["state"] == "in")
     pct = n_in / n if n else None
     t = rule["target"]
@@ -410,7 +529,8 @@ def repeat_candidates(con, kpis, month):
     """For each lab KPI that misses its target this month: the OUT patients that are not excluded (so a repeat can
     still count), each with their own repeat history for that test over the past 12 months - in how many months a
     first out-of-range result was repeated, and in how many of those the repeat came back in range - ranked by
-    that success rate, then by how close the current value is to the range."""
+    that success rate, then by how close the current value is to the range. A past repeat counts the way that KPI
+    counts repeats: MOH any time in the month after the lab week started, DaVita only up to the lab-week Sunday."""
     start, _, _ = _month_bounds(month)
     since = dt.date(start.year - 1, start.month, 1).isoformat()
     want = {}  # (pid, test) -> [kpi rows]
@@ -435,16 +555,31 @@ def repeat_candidates(con, kpis, month):
             if (p, test) not in want or rec.get("src") == "scorecard" or rec.get("v") is None or rec.get("month"):
                 continue
             hist.setdefault((p, test), {}).setdefault(d[:7], set()).add((d[:10], rec["v"]))
+    weeks = {}  # month -> its lab week (Mon, Sun), for the history windows
+
+    def window(mo, davita):
+        """Repeat window of a past month, as the KPI counts it: MOH from the lab-week Monday to month end,
+        DaVita only from the lab-week Monday to its Sunday."""
+        if mo not in weeks:
+            w = lab_week(con, mo)
+            weeks[mo] = (w[0].isoformat(), w[1].isoformat()) if w else None
+        w = weeks[mo]
+        if not w:
+            return None
+        return (w[0], w[1] if davita else f"{mo}-31")
+
     for k in kpis:
-        if k["kind"] != "lab" or k["emr"]["met"] is not False or not k["emr"]["needed"]:
-            continue
+        if k["kind"] != "lab" or k["emr"]["met"] is not False or not k["emr"]["needed"] or k.get("hidden"):
+            continue  # each list belongs to its own KPI (HD / HDF lists hold only that modality's patients)
+        davita = k["std"] != "MOH"
         cands = []
         for r in k["emr"]["rows"]:
             if r["state"] != "out":
                 continue
             rep = ok = 0
             for mo, vals in (hist.get((r["pid"], k["test"])) or {}).items():
-                vals = sorted(vals)
+                w = window(mo, davita)
+                vals = sorted(v for v in vals if w and w[0] <= v[0] <= w[1])
                 if len({d for d, _ in vals}) < 2 or _in_range(k, vals[0][1]):
                     continue  # no repeat that month, or the first result was already in range
                 rep += 1
@@ -457,6 +592,58 @@ def repeat_candidates(con, kpis, month):
                                   c["gap"] if c["gap"] is not None else 9))
         cands.sort(key=lambda c: (not c["likely"]))
         k["repeat"] = {"needed": k["emr"]["needed"], "candidates": cands}
+
+
+BMD_KPIS = ("m_cca", "m_po4", "m_pth")
+
+
+def bmd_exclusion_plan(kpis, pop, lw_pids):
+    """Suggested BMD (non-compliance) exclusions for the MOH bone KPIs. One BMD exclusion covers corrected Ca,
+    phosphorus and iPTH together, and an exclusion removes a patient only from the tests where they are OUT of
+    range - so the best candidates are patients (>180 days, lab-week, not yet BMD-excluded) who are out on all
+    three, then two, then one. Candidates are taken in that order (ties: the out KPIs that miss target first)
+    until every MOH bone KPI that misses its target would reach it. iPTH outside Mar/Jun/Sep/Dec still counts
+    toward the 'out on 3' preference (the exclusion lasts), but not toward this month's target."""
+    K = {k["id"]: k for k in kpis}
+    state = {}  # pid -> {kpi: (state, value)}
+    for kid in BMD_KPIS:
+        for r in K[kid]["emr"]["rows"]:
+            state.setdefault(r["pid"], {})[kid] = (r["state"], r["v"])
+    if K["m_pth"].get("off_month"):  # not a PTH month: use the latest iPTH of the last 3 months for the preference
+        rule = K["m_pth"]
+        for P in pop.values():
+            v = (P["vals"].get("PTH") or (None,))[0]
+            if P["days"] > rule["days"] and P["pid"] in lw_pids and v is not None:
+                st = "in" if _in_range(rule, v) else ("excluded" if "mbd" in P["excl"] else "out")
+                state.setdefault(P["pid"], {})["m_pth"] = (st, v)
+    failing = {kid: {"in": K[kid]["emr"]["in"], "n": K[kid]["emr"]["n"], "target": K[kid]["target"]}
+               for kid in BMD_KPIS if K[kid]["emr"]["met"] is False and not K[kid].get("off_month")}
+    cands = []
+    for p, ks in state.items():
+        if "mbd" in pop[p]["excl"]:
+            continue
+        outs = [k for k, (st, _) in ks.items() if st == "out"]
+        if outs:
+            cands.append({"pid": p, "name": pop[p]["name"], "days": pop[p]["days"], "out": outs,
+                          "values": {k: v for k, (_, v) in ks.items()},
+                          "helps": [k for k in outs if k in failing]})
+    cands.sort(key=lambda c: (-len(c["out"]), -len(c["helps"]), str(c["name"]).lower()))
+    # simulate: exclude candidates one by one until every failing bone KPI reaches its target
+    sim = {k: dict(v) for k, v in failing.items()}
+    met = lambda k: sim[k]["n"] and sim[k]["in"] / sim[k]["n"] >= sim[k]["target"]
+    plan = []
+    for c in cands:
+        if all(met(k) for k in sim):
+            break
+        if not any(k in sim and not met(k) for k in c["out"]):
+            continue
+        for k in c["out"]:
+            if k in sim:
+                sim[k]["n"] -= 1  # excluded + out of range -> leaves the denominator
+        plan.append(c["pid"])
+    after = {k: {"in": v["in"], "n": v["n"], "pct": v["in"] / v["n"] if v["n"] else None} for k, v in sim.items()}
+    return {"failing": list(failing), "plan": plan, "after": after, "candidates": cands,
+            "reached": all(met(k) for k in sim) if sim else True}
 
 
 def summary(result):

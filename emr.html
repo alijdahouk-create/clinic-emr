@@ -111,8 +111,11 @@ table.g:not(.kpitable):not(.medtbl) tbody tr:nth-child(even) td{background:var(-
 table.g tbody tr.click:hover td{background:var(--accent-soft)}
 table.g.lined th{text-align:center;white-space:normal;line-height:1.25}
 table.g.lined th.l{text-align:left}
+#scwrap .card{overflow:visible!important}
+#scwrap table.g thead th{position:sticky;top:-12px;z-index:3;box-shadow:0 1px 0 var(--line)}
 table.sortable thead th{cursor:pointer;user-select:none}
 tr.scgrp td{background:var(--panel2)!important;padding-top:10px}
+tr.schidden td{color:var(--muted)}
 table.sortable thead th:hover{color:var(--accent)}
 table.sortable thead th[data-dir]::after{content:" ▼";font-size:10px}
 table.sortable thead th[data-dir="1"]::after{content:" ▲"}
@@ -1749,23 +1752,28 @@ function scCell(k, x, small){
 }
 function drawScorecard(d){
   const tr = S.sc.trend && S.sc.trend.ver === S.version ? S.sc.trend.data.months.filter(x => x.month !== d.month).slice(0, 5) : null;
-  const groups = [...new Set(d.kpis.map(k => k.std))];
+  const nHidden = d.kpis.filter(k => k.hidden).length;
+  const shown = d.kpis.filter(k => !k.hidden || S.scShowAll);
+  const groups = [...new Set(shown.map(k => k.std))];
   const tgt = k => k.target == null ? "–" : (k.better === "down" ? "≤ " : "≥ ") + Math.round(k.target * 1000) / 10 + "%";
-  const body = groups.map(g => `<tr class="scgrp"><td colspan="${8 + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + d.kpis.filter(k => k.std === g).map(k => {
+  const cmp = !!S.scCompare;  // score card side-by-side: hidden unless switched on
+  const body = groups.map(g => `<tr class="scgrp"><td colspan="${(cmp ? 8 : 6) + (tr ? tr.length : 0)}"><b>${esc(g)}</b></td></tr>` + shown.filter(k => k.std === g).map(k => {
       const e = k.emr, sc = k.sc, delta = e && sc && e.pct != null && sc.pct != null ? Math.round((e.pct - sc.pct) * 1000) / 10 : null;
-      return `<tr class="click" data-k="${k.id}"><td><b>${esc(k.name)}</b>${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}</td>
+      return `<tr class="click${k.hidden ? " schidden" : ""}" data-k="${k.id}"><td style="white-space:normal;min-width:300px;max-width:460px"><b>${esc(k.name)}</b>${k.hidden ? ' <span class="pill" title="black in the score card: not required now, kept for future use">not required</span>' : ""}${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}${k.desc ? `<div class="small muted" style="margin-top:2px;line-height:1.3">${esc(k.desc)}</div>` : ""}</td>
         <td class="num">${tgt(k)}</td><td class="num" data-v="${e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : scCell(k, e)}</td>
-        <td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${k.off_month ? "" : sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
-        <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>
+        ${cmp ? `<td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${k.off_month ? "" : sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
+        <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>` : ""}
         <td class="num">${e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
         <td class="num">${e.missing || ""}</td><td class="num">${e.excluded || ""}</td>
-        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.emr && x.emr.pct != null ? x.emr.pct : ""}">${scCell(k, x.emr, 1)}${x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
+        ${tr ? tr.map(t => { const x = t.kpis[k.id] || {}; return `<td class="num" data-v="${x.emr && x.emr.pct != null ? x.emr.pct : ""}">${scCell(k, x.emr, 1)}${cmp && x.sc && x.sc.pct != null ? `<div class="small muted" title="score card">sc ${scPct(x.sc)}</div>` : ""}</td>`; }).join("") : ""}</tr>`; }).join("")).join("");
   const nl = d.not_in_lab_week || [];
   $("#main").innerHTML = `<div class="clinicwrap census" id="scwrap" style="overflow-y:auto">
     <div class="bar"><h2>KPI <span class="muted small">${monthName(d.month)}${d.lab_week ? ` · lab week ${fmtD(d.lab_week[0])} – ${fmtD(d.lab_week[1])}` : " · no lab week found"}</span></h2>
       <label class="small muted" style="display:flex;align-items:center;gap:6px">Month <select class="scmonth">${(d.months || []).map(m => `<option value="${m}" ${m === d.month ? "selected" : ""}>${monthName(m)}</option>`).join("")}</select></label>
-      <button class="btn" onclick="window.print()">Print</button></div>
-    <div class="small muted" style="margin:0 0 10px">Swidi DB patients only · days in clinic counted from the 1st of the month: &gt;90 days (&gt;180 for MOH corrected Ca, phosphorus, iPTH, albumin) · a patient counts only if their labs were drawn in the lab week (Mon–Sun) · value = post repeat: results from the start of the lab week to month end, a later repeat replaces the lab-week result (iPTH: same window over the last 3 months) · an exclusion removes a patient only when out of target · <b>Calculated</b> = from the N7 / Al Borg labs in the EMR, <b>Score card</b> = same rules on that month's score card workbook.</div>
+      <button class="btn" onclick="window.print()">Print</button>
+      ${nHidden ? `<label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" class="scshowall" ${S.scShowAll ? "checked" : ""}> Show ${nHidden} not-required KPIs</label>` : ""}
+      <label class="small muted" style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Show the score card workbook's own result beside each KPI (for checking only)"><input type="checkbox" class="sccompare" ${cmp ? "checked" : ""}> Compare with score card</label></div>
+    <div class="small muted" style="margin:0 0 10px">Swidi DB patients only · days in clinic counted from the 1st of the month: &gt;90 days (&gt;180 for MOH corrected Ca, phosphorus, iPTH, albumin) · a patient counts only if their labs were drawn in the lab week (Mon–Sun) · value = post repeat: results from the start of the lab week to month end, a later repeat replaces the lab-week result (iPTH: same window over the last 3 months) · an exclusion removes a patient only when out of target · results are calculated from the N7 / Al Borg labs in the EMR.</div>
     <div class="antiles" style="margin:0 0 12px">
       ${clinicTile("Swidi DB patients", d.patients, "in the clinic this month")}
       ${clinicTile("> 90 days", d.over90 ?? "–", "from the 1st of the month")}
@@ -1773,9 +1781,10 @@ function drawScorecard(d){
       ${clinicTile("Labs in lab week", d.in_lab_week ?? "–", d.lab_week ? fmtD(d.lab_week[0]) + " – " + fmtD(d.lab_week[1]) : "")}
       ${clinicTile("> 90 days, no lab-week labs", nl.length, "not counted", nl.length ? "warn" : "")}
     </div>
-    <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:auto"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right (sc = score card)" : " · loading previous months…"}</span></h3>
-      <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>Calculated</th><th>Score card</th><th title="Calculated % minus score card %, in percentage points (not patients)">Δ % points<br><span class="small muted">calc − score card</span></th><th>Needed to target</th><th>Missing</th><th>Excluded</th>
+    <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:visible"><h3>KPIs <span class="muted">click a KPI for its patients${tr ? " · previous months on the right" + (cmp ? " (sc = score card)" : "") : " · loading previous months…"}</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>${cmp ? "Calculated" : "Result"}</th>${cmp ? `<th>Score card</th><th title="Calculated % minus score card %, in percentage points (not patients)">Δ % points<br><span class="small muted">calc − score card</span></th>` : ""}<th>Needed to target</th><th>Missing</th><th>Excluded</th>
         ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
+    ${bmdCard(d)}
     <div id="scdetail"></div>
     ${nl.length ? `<details class="card" style="margin-top:12px"><summary class="b" style="cursor:pointer"><b>&gt; 90 days but no labs in the lab week</b> <span class="muted">${nl.length} · not counted in any lab KPI</span></summary>
       <div class="b">${nl.map(p => `<div class="small" data-p="${p.pid}" style="padding:2px 0;cursor:pointer">${esc(p.name)} <span class="muted">· ${p.days} days</span></div>`).join("")}</div></details>` : ""}
@@ -1786,7 +1795,28 @@ function drawScorecard(d){
     if(e.target.closest("#scdetail")) return;
     const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
   $("#main .scmonth").onchange = ev => { S.scMonth = ev.target.value; S.scKpi = null; renderScorecard(); };
+  const sa = $("#main .scshowall"); if(sa) sa.onchange = () => { S.scShowAll = sa.checked; drawScorecard(d); };
+  const cp = $("#main .sccompare"); if(cp) cp.onchange = () => { S.scCompare = cp.checked; drawScorecard(d); };
   if(S.scKpi) drawScDetail(d, true);
+}
+// suggested BMD (non-compliance) exclusions for the MOH bone KPIs: one exclusion covers Ca, PO4 and iPTH, so
+// patients out on all three come first; the 'plan' rows are the ones that bring the missed KPIs to target
+function bmdCard(d){
+  const b = d.bmd_plan; if(!b || !b.candidates || !b.candidates.length) return "";
+  const lab = {m_cca: "Corrected Ca", m_po4: "Phosphorus", m_pth: "iPTH"};
+  const K = Object.fromEntries(d.kpis.map(k => [k.id, k]));
+  const plan = new Set(b.plan || []);
+  const head = b.failing.length
+    ? `${b.failing.map(k => esc(lab[k])).join(", ")} below target · <b>${b.plan.length}</b> suggested exclusion${b.plan.length === 1 ? "" : "s"} ${b.reached ? "would reach target" : "are not enough to reach target"} (${Object.entries(b.after).map(([k, v]) => `${lab[k]} → ${v.in}/${v.n} = ${Math.round(1000 * v.in / v.n) / 10}%`).join(", ")})`
+    : "all MOH bone KPIs meet target this month · candidates listed for reference";
+  const cell = (c, k) => { const v = (c.values || {})[k]; const out = c.out.includes(k);
+    return `<td class="num">${v == null ? '<span class="muted">–</span>' : `<span class="${out ? "H" : ""}">${v}</span>`}</td>`; };
+  return `<details class="card" style="margin-bottom:12px;flex:none;border-left:4px solid var(--lo)" ${b.failing.length ? "open" : ""}>
+    <summary class="b" style="cursor:pointer"><b>Suggested BMD exclusions (MOH)</b> <span class="muted small">${head}</span></summary>
+    <div class="small muted" style="padding:0 12px 6px">One non-compliance (BMD) exclusion covers corrected Ca, phosphorus and iPTH together and removes the patient only from the tests where they are out of range — so patients out on all three come first. Only patients >180 days, in the lab week and not already BMD-excluded. iPTH outside Mar/Jun/Sep/Dec uses the latest result of the last 3 months for ranking only.</div>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Out on</th><th>Corrected Ca</th><th>Phosphorus</th><th>iPTH</th><th class="l">Suggested</th></tr></thead><tbody>
+    ${b.candidates.map(c => `<tr class="click" data-p="${c.pid}"><td><b>${esc(c.name)}</b></td><td class="num" data-v="${c.out.length}">${c.out.length} of 3</td>
+      ${cell(c, "m_cca")}${cell(c, "m_po4")}${cell(c, "m_pth")}<td>${plan.has(c.pid) ? '<span class="pill warn">exclude to reach target</span>' : ""}</td></tr>`).join("")}</tbody></table></details>`;
 }
 function drawScDetail(d, quiet){
   const k = d.kpis.find(x => x.id === S.scKpi); if(!k) return;
@@ -1800,8 +1830,8 @@ function drawScDetail(d, quiet){
         <td class="num">${c.repeats}</td><td class="num">${c.in_after}</td><td class="num" data-v="${c.rate ?? ""}">${c.rate == null ? '<span class="muted">no history</span>' : Math.round(c.rate * 100) + "%"}</td>
         <td>${c.likely ? '<span class="pill ok">likely</span>' : ""}</td></tr>`).join("")}</tbody></table>
       <div class="small muted" style="padding:6px 10px">Distance = how far outside the range, as a share of the range's width (0 = at the edge). Past repeats = months where a first out-of-range result was repeated the same month. A repeat drawn after the lab week (same month) replaces the lab-week result.</div></div>` : "";
-  const back = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><button class="btn" data-scback="1">← All KPIs</button>
-    <b>${esc(k.std)} · ${esc(k.name)}</b><span class="muted small">${monthName(d.month)} · ${k.emr.in}/${k.emr.n} in target${k.target != null ? " · target " + (k.better === "down" ? "≤ " : "≥ ") + Math.round(k.target * 1000) / 10 + "%" : ""}</span></div>`;
+  const back = `<div style="display:flex;align-items:center;gap:6px 10px;margin-bottom:10px;flex-wrap:wrap"><button class="btn" data-scback="1">← All KPIs</button>
+    <b>${esc(k.std)} · ${esc(k.name)}</b>${k.desc ? `<span class="small" style="flex-basis:100%;order:9">${esc(k.desc)}</span>` : ""}<span class="muted small">${monthName(d.month)} · ${k.emr.in}/${k.emr.n} in target${k.target != null ? " · target " + (k.better === "down" ? "≤ " : "≥ ") + Math.round(k.target * 1000) / 10 + "%" : ""}</span></div>`;
   $("#scdetail").innerHTML = back + rep + `<div class="card" style="flex:none;overflow:auto"><h3>${esc(k.std)} · ${esc(k.name)} <span class="muted">${monthName(d.month)} · ${k.emr.in}/${k.emr.n} in target · click a patient to open the chart</span></h3>
     <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Days in clinic</th><th class="l">Mode</th><th>Value</th><th class="l">Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   $("#scdetail").onclick = e => { if(e.target.closest("thead")) return;
