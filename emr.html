@@ -222,6 +222,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12px}
   <div class="brand">Clinic EMR <span id="clinicname"></span> <small id="authorby"></small></div>
   <input id="search" placeholder="Search patient name or ID…" autocomplete="off">
   <div id="scan"><span class="dot"></span><span id="scantext">connecting…</span>
+    <button class="tbtn" id="xlexport" title="Export the lists on this page to Excel (opens in Excel; saved in Documents\Clinic EMR exports)">⤓ Excel</button>
     <button class="tbtn" id="scannow" title="Look for new or changed files now">Scan now</button>
     <button class="tbtn" id="theme" title="Light / dark">◐</button>
     <button class="tbtn" id="setupbtn" title="Clinic setup: shared folder, patient list, labs, WeCare">⚙</button></div>
@@ -338,8 +339,38 @@ async function reloadAll(){
     const strip = x => JSON.stringify({...x, version:0});
     if(!S.charts[pid] || strip(c) !== strip(S.charts[pid])){ S.charts[pid] = c; if(S.cur===pid) changed = true; }
   }
+  // the KPI / Action / HDF / BP / Home views hold results of the previous data: new data -> draw them again
+  // (each one asks the service again because its cache is keyed on the data version)
+  if(/^(sc_all|hdf_all|bp_all|home)$/.test(S.cur) && S.loaded) changed = true;
   if(changed || !S.loaded){ S.loaded = true; render(true); } else renderTabs();
 }
+// ⤓ Excel: every table on the page (one sheet each, named by its heading); Home exports its lists
+function pageSheets(){
+  if(S.cur === "home" && S.homeExport) return S.homeExport;
+  const out = [];
+  $$("#main table").forEach(t => {
+    if(!t.tBodies.length || !t.tBodies[0].rows.length || t.closest("table table")) return;
+    const box = t.closest(".card,.hcard,details");
+    const h = box && box.querySelector("h3,summary");
+    const name = ((h && h.innerText) || ($("#main h2") || {}).innerText || "List").split("\n")[0].trim();
+    const head = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1] : null;
+    const cols = head ? [...head.cells].map(c => c.innerText.replace(/\s+/g, " ").trim()) : [];
+    const rows = [...t.tBodies[0].rows].filter(r => r.offsetParent !== null || r.closest("details"))
+      .map(r => [...r.cells].map(c => c.innerText.replace(/\s*\n\s*/g, " · ").replace(/\s+/g, " ").trim()));
+    out.push({name, columns:cols, rows});
+  });
+  return out;
+}
+$("#xlexport").onclick = async () => {
+  const sheets = pageSheets();
+  if(!sheets.length) return alert("There is no list on this page to export.");
+  const tab = S.cur === "home" ? "Home" : S.cur === "census" ? "Census" : S.cur === "sc_all" ? (S.scView === "act" ? "KPI Action" : S.scView === "exc" ? "KPI Exclusions" : "KPI")
+    : S.cur === "hdf_all" ? "HDF quality" : S.cur === "bp_all" ? "BP MAP" : S.cur === "wecare" ? "WeCare" : (S.charts[S.cur] && S.charts[S.cur].name) || S.cur;
+  const b = $("#xlexport"); b.textContent = "Exporting…";
+  try { await api("/api/export", {method:"POST", body:JSON.stringify({title:tab, sheets})}); }
+  catch(e){ alert("Not exported: " + e); }
+  b.textContent = "⤓ Excel";
+};
 $("#scannow").onclick = () => api("/api/scan", {method:"POST"}).then(poll);
 
 /* ---------- workspace tabs ---------- */
@@ -402,7 +433,7 @@ $("#search").addEventListener("input", () => { if(S.cur!=="census"){ S.cur = "ce
 $("#search").addEventListener("keydown", e => { if(e.key==="Enter"){ const l = filtered(); if(l.length===1) openChart(l[0].pid); else if(/^[12]\d{9}$/.test(e.target.value.trim())) openChart(e.target.value.trim()); } });
 
 /* ---------- census ---------- */
-let F = {status:"active", oor:false, sort:"name", stray:false, shift:"", doc:"", notrev:false};
+let F = {status:"active", oor:false, sort:"name", stray:false, shift:"", doc:""};
 const SORTERS = {name:(a,b)=>String(a.name).localeCompare(String(b.name)), last:(a,b)=>String(b.last_tx||"").localeCompare(String(a.last_tx||"")),
   docs:(a,b)=>(b.docs||0)-(a.docs||0), shift:(a,b)=>shiftOrder(a.shift||"~", b.shift||"~") || String(a.name).localeCompare(String(b.name))};
 const DAY_ORDER = ["sat","sun","mon","tue","wed","thu","fri"];
@@ -414,7 +445,7 @@ function filtered(){
   const q = $("#search").value.trim().toLowerCase();
   return S.patients.filter(p => (p.core || F.stray || /^\d{4,}$/.test(q)) && (!q || p.pid.includes(q) || String(p.name).toLowerCase().includes(q))
     && (!F.status || q || stOf(p).toLowerCase() === F.status)
-    && (!F.shift || p.shift === F.shift) && (!F.doc || p["Primary physician"] === F.doc) && (!F.notrev || !S.rev[p.pid])
+    && (!F.shift || p.shift === F.shift) && (!F.doc || p["Primary physician"] === F.doc)
     && (!F.oor || Object.entries(p.labs||{}).some(([t,[d,v]]) => flag(t,v))));
 }
 function renderCensus(){
@@ -442,7 +473,6 @@ function renderCensus(){
         .map(s => `<option ${F.doc===s?"selected":""}>${esc(s)}</option>`).join("")}</select>
       <label><input type="checkbox" id="foor" ${F.oor?"checked":""}> Out-of-target labs only</label>
       <select id="fsort"><option value="name">Sort: name</option><option value="last" ${F.sort==="last"?"selected":""}>Sort: last session</option><option value="docs" ${F.sort==="docs"?"selected":""}>Sort: documents</option><option value="shift" ${F.sort==="shift"?"selected":""}>Sort: shift</option></select>
-      <label title="Patients whose KPI flow sheet is not yet ticked as reviewed for ${ymName(NOW_YM)}"><input type="checkbox" id="fnotrev" ${F.notrev?"checked":""}> Not reviewed this month (${S.patients.filter(p => p.core && stOf(p)==="Active" && !S.rev[p.pid]).length})</label>
       <label title="IDs that appear only in a file name or a tracker sheet, not in any clinical extract or patient folder"><input type="checkbox" id="fstray" ${F.stray?"checked":""}> Show other IDs found (${S.patients.length-ncore})</label>
       <span class="muted">${list.length} shown · ${S.patients.filter(isActive).length} active patients</span></div>
     <div class="card scroll" style="flex:1">${S.patients.length ? `<table class="g"><thead><tr><th>Patient</th><th>ID</th><th>Sex</th><th class="num">Age</th><th>Status</th><th>Shift</th><th>Physician</th>
@@ -453,7 +483,6 @@ function renderCensus(){
   $("#fsort").onchange = e => { F.sort = e.target.value; render(); };
   $("#fshift").onchange = e => { F.shift = e.target.value; render(); };
   $("#fdoc").onchange = e => { F.doc = e.target.value; render(); };
-  $("#fnotrev").onchange = e => { F.notrev = e.target.checked; render(); };
   // name suggestions while typing in the search box (current filters apply)
   let dl = document.getElementById("names"); if(!dl){ dl = document.createElement("datalist"); dl.id = "names"; document.body.appendChild(dl); $("#search").setAttribute("list", "names"); }
   dl.innerHTML = S.patients.filter(p => p.core && p.master).map(p => `<option value="${esc(p.name)}">${p.pid}</option>`).join("");
@@ -477,15 +506,34 @@ function renderHome(){
   const act = all.filter(p => !HOME.doc || p["Primary physician"] === HOME.doc);
   const grp = todayGroup(), today = grp ? act.filter(p => String(p.shift||"").startsWith(grp)) : [];
   const oor = act.map(p => ({p, o:oorOf(p)})).filter(x => x.o.length).sort((a,b) => b.o.length - a.o.length || String(a.p.name).localeCompare(String(b.p.name)));
-  const notrev = act.filter(p => !S.rev[p.pid]).sort(SORTERS.name);
   const away = act.filter(p => daysSince(p.last_tx) > 7).sort((a,b) => daysSince(b.last_tx) - daysSince(a.last_tx));
-  const chips = o => o.map(x => `<span class="lchip ${x.f}" title="${esc(x.t)} · ${fmtD(x.d)}">${SHORT[x.t]||esc(x.t)} ${n1(x.v)}</span>`).join(" ");
+  const chips = o => o.map(x => `<span class="lchip ${x.f}" title="${esc(x.t)} ${n1(x.v)} – ${x.f === "H" ? "above" : "below"} the target range${(TARGETS[x.t] || []).some(v => v != null) ? ` (${(TARGETS[x.t][0] ?? "")}–${(TARGETS[x.t][1] ?? "")})` : ""} · ${fmtD(x.d)}">${SHORT[x.t]||esc(x.t)} ${n1(x.v)} ${x.f === "H" ? "▲" : "▼"}</span>`).join(" ");
   const row = (p, right) => `<div class="hrow" data-p="${p.pid}"><span class="nm"><b>${esc(p.name)}</b>${p.allergy ? ` <span class="pill hi" title="Allergy: ${esc(p.allergy)}">allergy</span>` : ""}
     <div class="small muted">${p.pid} · ${esc(p.shift||"")}${HOME.doc ? "" : " · " + esc(p["Primary physician"]||"")}</div></span>${right ? `<span class="rt">${right}</span>` : ""}</div>`;
   const LIM = 60, more = (n, what) => n > LIM ? `<div class="more"><button class="btn" data-go="${what}">Show all ${n} in the census</button></div>` : "";
   const byShift = {}; for(const p of today) (byShift[p.shift] = byShift[p.shift] || []).push(p);
   const todayHtml = !grp ? `<div class="empty">No dialysis today (Friday).</div>` : Object.keys(byShift).sort(shiftOrder).map(s =>
     `<div class="hsub">${esc(s)} · ${byShift[s].length}</div>` + byShift[s].sort(SORTERS.name).map(p => row(p, chips(oorOf(p)))).join("")).join("") || `<div class="empty">No patients in today's group.</div>`;
+  // missed sessions (server: Swidi DB shift vs the treatment log, whole Sat-Thu weeks, make-up days counted)
+  if(!S.missedData || S.missedData.ver !== S.version){
+    if(!S.missedLoading){ S.missedLoading = true;
+      api("/api/missed?days=28").then(x => { S.missedData = {ver:S.version, data:x}; S.missedLoading = false; if(S.cur === "home") renderHome(); })
+        .catch(() => { S.missedLoading = false; }); }
+  }
+  const M = S.missedData && S.missedData.data;
+  const actSet = new Set(act.map(p => p.pid));
+  const missed = M ? M.rows.filter(r => actSet.has(r.pid)) : null;
+  const L = v => (v || []).map(x => `${x.t || ""} ${x.v ?? ""}`.trim()).join(", ");
+  S.homeExport = [
+    // Excel: one column per lab (today) / one ROW per out-of-target lab (out-of-target sheet)
+    {name:"Today's patients", columns:["Patient","ID","Shift","Physician", ...Object.values(SHORT)], rows:today.map(p => [p.name, p.pid, p.shift || "", p["Primary physician"] || "",
+      ...Object.keys(SHORT).map(t => { const x = (p.labs || {})[t]; return x ? n1(x[1]) : ""; })])},
+    {name:"Out-of-target labs", columns:["Patient","ID","Shift","Physician","Test","Value","High / Low","Target range","Date"],
+      rows:oor.flatMap(x => x.o.map(y => { const t = TARGETS[y.t] || []; return [x.p.name, x.p.pid, x.p.shift || "", x.p["Primary physician"] || "", y.t, n1(y.v),
+        y.f === "H" ? "High" : "Low", t[0] != null && t[1] != null ? `${t[0]}–${t[1]}` : t[0] != null ? `≥ ${t[0]}` : t[1] != null ? `≤ ${t[1]}` : "", fmtD(y.d)]; }))},
+    {name:"Missed sessions", columns:["Patient","ID","Shift","Physician","Missed (net)","Missed dates","Make-up / swapped days","Last session"], rows:(missed || []).map(r => [r.name, r.pid, r.shift || "", r.doc || "", r.net, r.missed.map(fmtD).join(", "), r.makeup.map(fmtD).join(", "), fmtD(r.last)])},
+    {name:"No session 7+ days", columns:["Patient","ID","Shift","Physician","Last session"], rows:away.map(p => [p.name, p.pid, p.shift || "", p["Primary physician"] || "", fmtD(p.last_tx)])},
+  ];
   const hr = new Date().getHours(), hi = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
   const dnow = new Date().toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long", year:"numeric"});
   const mon = MONTH_FULL[new Date().getMonth()];
@@ -496,20 +544,24 @@ function renderHome(){
       <button class="tile" data-go="active"><div class="n">${act.length}</div><div class="l">Active patients</div></button>
       <button class="tile t-ok" data-go="today"><div class="n">${today.length}</div><div class="l">On dialysis today</div></button>
       <button class="tile t-hi" data-go="oor"><div class="n">${oor.length}</div><div class="l">Out-of-target labs (latest)</div></button>
-      <button class="tile t-warn" data-go="notrev"><div class="n">${notrev.length}</div><div class="l">Not reviewed in ${mon}</div></button>
       <button class="tile t-warn" data-go="away"><div class="n">${away.length}</div><div class="l">No session for 7+ days</div></button>
+      <button class="tile t-hi" data-gomissed="1" title="Scheduled dialysis days (Sat/Mon/Wed or Sun/Tue/Thu from the Swidi DB shift) without a session, last 4 weeks"><div class="n">${missed ? missed.length : "…"}</div><div class="l">Missed sessions · 4 weeks</div></button>
+      ${S.kpi ? homeKpiTile() : ""}
     </div>
     <div class="hgrid">
       <div class="hcard"><h3>Today's patients <span class="c">${today.length}</span></h3><div class="lst">${todayHtml}</div></div>
-      <div class="hcard"><h3>Out-of-target labs <span class="c">latest result · ${oor.length}</span></h3><div class="lst">${oor.slice(0, LIM).map(x => row(x.p, chips(x.o))).join("") || `<div class="empty">All latest labs in target.</div>`}${more(oor.length, "oor")}</div></div>
+      <div class="hcard"><h3>Out-of-target labs <span class="c"><span class="lchip L">▼ low</span> <span class="lchip H">▲ high</span> · latest result · ${oor.length}</span></h3><div class="lst">${oor.slice(0, LIM).map(x => row(x.p, chips(x.o))).join("") || `<div class="empty">All latest labs in target.</div>`}${more(oor.length, "oor")}</div></div>
       <div class="hcard"><h3>No session for 7+ days <span class="c">${away.length}</span></h3><div class="lst">${away.slice(0, LIM).map(p => row(p, `<span class="small muted" title="Last session">${p.last_tx ? fmtD(p.last_tx) : "never"}</span>`)).join("") || `<div class="empty">Everyone dialysed in the last week.</div>`}${more(away.length, "away")}</div></div>
-      <div class="hcard"><h3>Not reviewed in ${mon} <span class="c">${notrev.length}</span></h3><div class="lst">${notrev.slice(0, LIM).map(p => row(p)).join("") || `<div class="empty">All reviewed for ${mon}.</div>`}${more(notrev.length, "notrev")}</div></div>
+      <div class="hcard" id="hmissed"><h3>Missed sessions <span class="c">${M ? `${fmtD(M.from)} – ${fmtD(M.to)} · ${missed.length}` : "loading…"}</span></h3><div class="lst">${!M ? `<div class="empty">Checking the treatment log…</div>`
+        : missed.slice(0, LIM).map(r => row(r, `<span class="small"><b class="H">${r.net} missed</b><div class="muted" title="${esc("Missed: " + r.missed.map(fmtD).join(", ") + (r.makeup.length ? "\nMake-up / swapped days: " + r.makeup.map(fmtD).join(", ") : ""))}">${r.missed.slice(-4).map(d => fmtD(d).slice(0, 5)).join(", ")}${r.missed.length > 4 ? " …" : ""}</div></span>`)).join("") || `<div class="empty">No missed sessions in the last 4 weeks.</div>`}</div></div>
     </div></div>`;
   $("#main .home").onclick = e => {
     const c = e.target.closest("[data-doc]"); if(c){ HOME.doc = c.dataset.doc; lsSet("emr-home-doc", HOME.doc); return renderHome(); }
+    if(e.target.closest("[data-gomissed]")){ const el = $("#hmissed"); if(el) el.scrollIntoView({behavior:"smooth", block:"start"}); return; }
+    if(e.target.closest("[data-gokpi]")){ S.scView = "act"; S.actMonth = (S.kpiHome && S.kpiHome.data.month) || ""; S.cur = "sc_all"; return render(); }
     const g = e.target.closest("[data-go]");
     if(g){ const w = g.dataset.go;
-      Object.assign(F, {status:"active", oor:w==="oor", notrev:w==="notrev", doc:HOME.doc, shift:"", stray:false,
+      Object.assign(F, {status:"active", oor:w==="oor", doc:HOME.doc, shift:"", stray:false,
         sort:w==="today" ? "shift" : w==="away" ? "last" : "name"});
       $("#search").value = ""; S.cur = "census"; return render(); }
     const r = e.target.closest("[data-p]"); if(r) openChart(r.dataset.p);
@@ -671,6 +723,7 @@ function renderChart(pid){
     ${M("Allergy") ? `<div class="pill hi" style="display:block;border-radius:5px;padding:6px 8px;margin-bottom:10px;font-size:12px">⚠ Allergy: ${esc(M("Allergy"))}</div>` : `<div class="small muted" style="margin-bottom:8px">No allergy recorded in Swidi DB</div>`}
     ${(() => { const mx = S.mx[pid] || {}; const h = (mx.alerts||[]).filter(a => a.severity==="high").length, m = (mx.alerts||[]).filter(a => a.severity==="moderate").length, r = (mx.reviews||[]).filter(x => x.severity!=="low").length;
       return h || m || r ? `<div class="small" style="margin-bottom:8px;cursor:pointer" data-gomeds="1">${h?`<span class="pill hi">${h} high interaction${h>1?"s":""}</span> `:""}${m?`<span class="pill warn">${m} moderate</span> `:""}${r?`<span class="pill lo">${r} med review${r>1?"s":""}</span>`:""}</div>` : ""; })()}
+    ${kpiReviewBadge(pid)}
     ${(c.issues||[]).length ? `<div class="small" style="margin-bottom:8px;cursor:pointer" data-goreview="1"><span class="pill warn">${c.issues.length} data issue${c.issues.length>1?"s":""} to review</span></div>` : ""}
     <div class="avatar">${esc(initials||"?")}</div>
     <div class="nm">${esc(c.name)}</div>${M("Arabic_Name")?`<div dir="rtl" class="small">${esc(M("Arabic_Name"))}</div>`:""}<div class="id">${pid}</div>
@@ -1858,8 +1911,9 @@ function scCell(k, x, small){
 
 // ---- KPI window: Exclusions view, upload of the N7 exclusion log, exclusions added in the EMR (owner, 2026-12-02)
 function scViewBar(d){
-  const v = S.scView === "exc" ? "exc" : "kpi";
+  const v = S.scView === "exc" ? "exc" : S.scView === "act" ? "act" : "kpi";
   return `<button class="btn ${v === "kpi" ? "on" : ""}" data-scv="kpi">KPIs</button>
+    <button class="btn ${v === "act" ? "on" : ""}" data-scv="act" title="What to do this month: who moves the needle, lab-week tracker, exclusion finder, forecast, next month's joiners, review prompts">Action</button>
     <button class="btn ${v === "exc" ? "on" : ""}" data-scv="exc">Exclusions (${(d.exclusions || []).length})</button>
     <button class="btn" data-scup="1" title="Upload the N7 'Active exclusions log' (Excel, as N7 saved it): the KPIs are calculated again">Upload exclusion log</button>
     <button class="btn" data-scmode="1" title="Upload the patients' HD / HDF mode in this month's lab week (Excel or CSV with the patient ID and a 'mode' column): it replaces the Swidi DB mode for this month">Upload modality</button>`;
@@ -2014,6 +2068,7 @@ function kpiType(k){
 }
 function drawScorecard(d){
   if(S.scView === "exc") return drawScExclusions(d);
+  if(S.scView === "act") return drawScActions(d);
   const tr = S.sc.trend && S.sc.trend.ver === S.version ? S.sc.trend.data.months.filter(x => x.month !== d.month).slice(0, 5) : null;
   const nHidden = d.kpis.filter(k => k.hidden).length;
   const shown = d.kpis.filter(k => !k.hidden || S.scShowAll);
@@ -2054,7 +2109,7 @@ function drawScorecard(d){
       ${clinicTile("Labs in lab week", d.in_lab_week ?? "–", d.lab_week ? fmtD(d.lab_week[0]) + " – " + fmtD(d.lab_week[1]) : "")}
       ${clinicTile("> 90 days, no lab-week labs", nl.length, "not counted", nl.length ? "warn" : "")}
     </div>
-    <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:visible"><h3>KPIs <span class="pill k-lab">Lab</span> <span class="pill k-ses">Dialysis session</span> <span class="muted">click a KPI for its patients${tr ? " · previous months on the right" + (cmp ? " (sc = score card)" : "") : " · loading previous months…"}</span></h3>
+    <div class="card" id="sckpis" style="margin-bottom:12px;flex:none;overflow:visible"><h3><span style="display:flex;gap:6px;align-items:center">KPIs <span class="pill k-lab">Lab</span> <span class="pill k-ses">Dialysis session</span></span> <span class="muted">click a KPI for its patients${tr ? " · previous months on the right" + (cmp ? " (sc = score card)" : "") : " · loading previous months…"}</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">KPI</th><th>Target</th><th>${cmp ? "Calculated" : "Result"}</th>${cmp ? `<th>Score card</th><th title="Calculated % minus score card %, in percentage points (not patients)">Δ % points<br><span class="small muted">calc − score card</span></th>` : ""}<th>Needed to target</th><th>Missing</th><th>Excluded</th>
         ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
     ${d.need_bmd_log ? "" : bmdCard(d)}
@@ -2092,6 +2147,136 @@ function bmdCard(d){
     ${b.candidates.map(c => `<tr class="click" data-p="${c.pid}"><td><b>${esc(c.name)}</b></td><td class="num" data-v="${c.out.length}">${c.out.length} of 3</td>
       ${cell(c, "m_cca")}${cell(c, "m_po4")}${cell(c, "m_pth")}<td>${plan.has(c.pid) ? '<span class="pill warn">exclude to reach target</span>' : ""}</td></tr>`).join("")}</tbody></table></details>`;
 }
+/* ---------- KPI tab, Action view (owner, 2026-12-02): built on the same KPI results, nothing recalculated ---------- */
+const actRange = (lo, hi) => lo != null && hi != null ? `${lo}–${hi}` : lo != null ? `≥ ${lo}` : hi != null ? `≤ ${hi}` : "";
+const actPct = v => v == null ? "–" : (Math.round(v * 1000) / 10) + "%";
+const actDay = d => d ? new Date(d + "T00:00").toLocaleDateString("en-GB", {weekday:"short", day:"2-digit", month:"2-digit"}) : "";
+const ACT_STD = g => /hdf/i.test(g) ? "g-hdf" : /\bhd\b/i.test(g) ? "g-hd" : /dsqi/i.test(g) ? "g-dsqi" : /moh/i.test(g) ? "g-moh" : "";
+function homeKpiTile(){
+  const h = S.kpiHome;
+  if(!h || h.ver !== S.version){
+    if(!S.kpiHomeLoading){ S.kpiHomeLoading = true;
+      api("/api/scorecard/actions?home=1").then(x => { S.kpiHome = {ver:S.version, data:x}; S.kpiHomeLoading = false; if(S.cur === "home") renderHome(); })
+        .catch(() => { S.kpiHomeLoading = false; }); }
+    return `<button class="tile" data-gokpi="1"><div class="n muted">…</div><div class="l">KPIs at risk – calculating</div></button>`;
+  }
+  const r = h.data.at_risk || {};
+  return `<button class="tile ${r.kpis ? "t-hi" : "t-ok"}" data-gokpi="1" title="KPIs below target in ${esc(monthName(h.data.month))} (calculated KPIs only, not the official MOH report) · click for the Action view">
+    <div class="n">${r.kpis || 0}</div><div class="l">KPIs at risk · ${esc(monthName(h.data.month))}${r.kpis ? ` – ${r.patients} patient${r.patients === 1 ? "" : "s"} needed` : ""}</div></button>`;
+}
+function kpiReviewBadge(pid){
+  if(!S.kpi) return "";
+  S.kpr = S.kpr || {};
+  const x = S.kpr[pid];
+  if(!x || x.ver !== S.version){
+    if(!x || !x.loading){ S.kpr[pid] = {loading:true, ver:-1};
+      api("/api/scorecard/actions?pid=" + pid).then(r => { S.kpr[pid] = {ver:S.version, items:r.items || []}; if(S.cur === pid) render(true); })
+        .catch(() => { S.kpr[pid] = {ver:S.version, items:[]}; }); }
+    return "";
+  }
+  if(!x.items.length) return "";
+  return `<div class="small" style="margin-bottom:8px" title="${esc(x.items.map(i => `${i.title}: ${i.why}`).join("\n"))}">${x.items.map(i =>
+    `<span class="pill lo" style="margin:0 3px 3px 0;display:inline-block">↻ ${esc(i.title.replace(/ \(.*/, ""))}</span>`).join("")}<div class="muted" style="font-size:10.5px">KPI review prompts – decision support, not a prescription</div></div>`;
+}
+function drawScActions(d){
+  S.act = S.act || {};
+  const m = S.actMonth || "", c = S.act[m];
+  const head = x => `<div class="bar"><h2>KPI · Action <span class="muted small">${x ? monthName(x.month) + (x.lab_week ? ` · lab week ${fmtD(x.lab_week[0])} – ${fmtD(x.lab_week[1])}` : "") : ""}</span></h2>
+      ${x ? `<label class="small muted" style="display:flex;align-items:center;gap:6px">Month <select class="actmonth">${(x.months || []).map(mm => `<option value="${mm}" ${mm === x.month ? "selected" : ""}>${monthName(mm)}</option>`).join("")}</select></label>` : ""}
+      <button class="btn" onclick="window.print()">Print</button>${scViewBar(d)}</div>`;
+  if(!c || c.ver !== S.version){
+    $("#main").innerHTML = `<div class="clinicwrap census" id="scwrap" style="overflow-y:auto">${head(null)}<div class="empty">Working out the actions${m ? " for " + monthName(m) : ""}… (up to a minute the first time: it uses this month's and the 3 previous months' KPI results)</div></div>`;
+    scBarHandlers(d);
+    if(!S.actLoading){ S.actLoading = m || "cur";
+      api("/api/scorecard/actions" + (m ? "?month=" + m : "")).then(x => { S.actLoading = null; S.act[m] = S.act[x.month] = {ver:S.version, data:x};
+          if(S.cur === "sc_all" && S.scView === "act" && (S.actMonth || "") === m) drawScActions(d); })
+        .catch(e => { S.actLoading = null; $("#main").innerHTML = `<div class="card" style="margin:14px"><div class="b">${esc(String(e))}</div></div>`; }); }
+    return;
+  }
+  const x = c.data, LIM = 60;
+  const lim = (arr, fn) => arr.slice(0, LIM).map(fn).join("") + (arr.length > LIM ? `<tr><td colspan="20" class="muted small">… ${arr.length - LIM} more not shown</td></tr>` : "");
+  const kt = k => k.kind === "lab" ? `<span class="pill k-lab">Lab</span>` : `<span class="pill k-ses">Dialysis session</span>`;
+  const sec = (id, title, sub, body, open) => `<details class="card actsec" id="act-${id}" style="margin-bottom:12px;flex:none" ${open ? "open" : ""}><summary class="b" style="cursor:pointer"><b>${title}</b> <span class="muted small">${sub}</span></summary><div style="overflow:auto">${body}</div></details>`;
+  // forecast
+  const fc = x.forecast;
+  const fstate = f => f.official ? `<span class="pill" title="this month shows the official MOH report result">official report</span>` : f.wait ? `<span class="pill warn">waiting for exclusion log</span>`
+    : f.met ? `<span class="pill ok">met</span>` : f.closed ? `<span class="pill hi">closed · missed</span>` : f.reach ? `<span class="pill warn">reachable</span>` : `<span class="pill hi">can't reach with repeats</span>`;
+  const fgroups = [...new Set(fc.map(f => f.std))];
+  const fcBody = `<table class="g lined"><thead><tr><th class="l">KPI</th><th>Target</th><th>Now</th><th>Needed</th><th>Repeats still possible</th><th>Best case</th><th>Deadline</th><th class="l">Outlook</th></tr></thead><tbody>
+    ${fgroups.map(g => `<tr class="scgrp ${ACT_STD(g)}"><td colspan="8"><b>${esc(g)}</b></td></tr>` + fc.filter(f => f.std === g).map(f =>
+      `<tr class="${f.kind === "lab" ? "k-lab" : "k-ses"}"><td><b>${esc(f.name)}</b> ${kt(f)}</td><td class="num">≥ ${Math.round(f.target * 1000) / 10}%</td>
+       <td class="num"><span class="pill ${f.met ? "ok" : f.met === false ? "hi" : ""}">${actPct(f.pct)}</span> <span class="small muted">${f.in}/${f.n}</span></td>
+       <td class="num">${f.met === false && f.needed ? `<b class="H">${f.needed}</b>` : ""}</td><td class="num">${f.pending || ""}</td>
+       <td class="num">${f.met ? "" : actPct(f.best)}</td><td class="num small">${fmtD(f.deadline)}</td><td>${fstate(f)}</td></tr>`).join("")).join("")}</tbody></table>
+    <div class="small muted" style="padding:6px 12px">Best case = every out-of-range patient (and, where the card counts a missing result as a fail, every missing one) who still has a dialysis day before the KPI's deadline comes back in range. Deadlines: DSQI / Interstellar lab KPIs and MOH IDWG = lab-week Sunday; MOH lab KPIs and MAP = month end. Same post-repeat rules as the KPI view.</div>`;
+  // who moves the needle
+  const nd = x.needle.map(k => `<div class="card" style="margin:8px 10px;border-left:4px solid var(--hi)"><h3><span class="pill ${ACT_STD(k.std)}" style="color:#fff;background:${/hdf/i.test(k.std) ? "#6a3fa0" : /\bhd\b/i.test(k.std) ? "#b26a00" : /dsqi/i.test(k.std) ? "#2e7d4f" : "#1f5fa8"}">${esc(k.std)}</span> ${esc(k.name)} ${kt(k)}
+      <span class="c" style="margin-left:auto"><b class="H">need ${k.needed} of these ${k.rows.length}</b> · now ${k.in}/${k.n} = ${actPct(k.pct)} · range ${esc(k.range)} · deadline ${fmtD(k.deadline)}${k.wait ? ' · <span class="pill warn">waiting for exclusion log</span>' : ""}</span></h3>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">ID</th><th>Value</th><th>Range</th><th>Distance</th><th class="l">Physician</th><th class="l">Next dialysis</th><th>Deadline</th><th class="l">Repeat</th></tr></thead><tbody>
+    ${lim(k.rows, r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="small" style="font-family:Consolas,monospace">${r.pid}</td>
+      <td class="num ${r.state === "missing" ? "" : "H"}">${r.v == null ? '<span class="pill warn">no result</span>' : esc(String(r.v))}</td><td class="num small">${esc(k.range)}</td>
+      <td class="num" data-v="${r.gap ?? 99}">${r.dist == null ? "" : r.dist}</td><td class="small">${esc(r.doc)}</td><td class="small">${r.next ? actDay(r.next) : ""} <span class="muted">${esc(r.shift)}</span></td>
+      <td class="num small">${fmtD(r.deadline)}</td><td>${r.possible ? '<span class="pill ok">still possible</span>' : '<span class="pill">closed</span>'}</td></tr>`)}</tbody></table></div>`).join("")
+    || `<div class="b"><span class="pill ok">Every calculated patient-level KPI meets its target</span></div>`;
+  // lab-week tracker
+  const t = x.tracker, ph = {before:"before the lab week – expected", during:"lab week in progress", after:"lab week over", nolabs:"no lab week found"}[t.phase];
+  const stc = {drawn:["ok","drawn"], "not drawn yet":["warn","not drawn yet"], "no session left":["hi","no session left before Sunday"], "not drawn":["hi","not drawn"], scheduled:["","scheduled"]};
+  const trBody = `<div class="small" style="padding:6px 12px">${ph} <b>${fmtD(t.week[0])} – ${fmtD(t.week[1])}</b>${t.expected ? " (the same week of the month as the last 3 months)" : ""} · ${t.drawn} of ${t.total} patients &gt; 90 days drawn${t.risk ? ` · <b class="H">${t.risk} with no session left before Sunday</b>` : ""}${t.late ? " · from Thursday: patients without a session left are highlighted" : ""}.
+      <div class="muted">"Drawn" = a lab-week result is in the EMR (Al Borg results arrive after the draw). Under the card rules a patient with no lab-week labs is <b>not counted</b> in the lab, MAP and IDWG KPIs; a drawn patient missing a single test counts as not in target in: ${t.fail_if_missing.map(esc).join(", ")}.</div></div>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">Group</th><th class="l">Status</th><th class="l">Lab-week days</th><th class="l">Attended</th><th class="l">Missed</th><th class="l">Physician</th><th>Days in clinic</th></tr></thead><tbody>
+    ${lim(t.rows, r => `<tr class="click" data-p="${r.pid}" ${r.risk ? 'style="outline:2px solid var(--hi)"' : ""}><td><b>${esc(r.name)}</b>${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td><td class="small">${esc(r.group)} <span class="muted">${esc(r.shift)}</span></td>
+      <td><span class="pill ${(stc[r.status] || [""])[0]}">${(stc[r.status] || [0, r.status])[1]}</span>${r.drawn ? ` <span class="small muted">${fmtD(r.drawn)}</span>` : ""}</td>
+      <td class="small">${(r.sched || []).map(actDay).join(", ")}</td><td class="small">${(r.attended || []).map(actDay).join(", ")}</td><td class="small H">${(r.missed || []).map(actDay).join(", ")}</td>
+      <td class="small">${esc(r.doc)}</td><td class="num">${r.days}</td></tr>`)}</tbody></table>`;
+  // exclusion finder
+  const KN = Object.fromEntries(x.forecast.map(f => [f.id, f.std + " " + f.name]));
+  const sg = x.suggest;
+  const sgBody = `<div class="small muted" style="padding:6px 12px">Suggestions only – the doctor documents and adds the exclusion in N7 (or with "Add an exclusion" in the Exclusions view). Patients who already have that exclusion in the log or added in the EMR are left out. Points = what the KPI would gain: an exclusion removes a patient only from the tests where they are out of range.
+      Codes from the uploaded N7 logs: ${Object.values(x.codes).map(cd => `<b>${esc(cd.code)}</b>${cd.from_logs ? "" : " (not in the logs yet)"}`).join(", ")}.</div>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">Type</th><th class="l">Suggested N7 exclusion</th><th class="l" style="min-width:280px">Evidence</th><th class="l">Would add</th><th class="l">Physician</th></tr></thead><tbody>
+    ${sg.length ? lim(sg, r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b><div class="small muted">${r.pid}</div></td><td>${esc(r.type)}${r.plan ? ' <span class="pill warn" title="part of the set that brings the missed MOH bone KPIs to target">reaches target</span>' : ""}</td>
+      <td class="small" style="white-space:normal;max-width:260px"><b>${esc(r.code)}</b> ${esc(r.text)}</td>
+      <td class="small" style="white-space:normal">${r.evidence.map(esc).join("<br>")}${r.type === "BMD" && r.compliance_evidence === false ? '<br><span class="muted">no missed sessions / labs in the EMR – document the non-compliance before excluding</span>' : ""}</td>
+      <td class="small">${Object.entries(r.points).map(([k, v]) => `<div>+${v} pts · ${esc(KN[k] || k)}</div>`).join("") || '<span class="muted">no KPI this month</span>'}</td><td class="small">${esc(r.doc)}</td></tr>`)
+      : `<tr><td colspan="6" class="muted">No suggestions: every patient with Hb &gt; 12 for 3 months without ESA already has the exclusion, and no bone-KPI candidate.</td></tr>`}</tbody></table>`;
+  // joiners
+  const jn = x.joiners;
+  const jnBody = `<div class="small muted" style="padding:6px 12px">Active patients who pass 90 days (and 180 days for MOH corrected Ca, PO4, iPTH, albumin) on the 1st of ${esc(monthName(x.next_month))}, counted from the Swidi DB join date exactly as the KPIs do. Latest post-repeat values of this month or the 3 before.</div>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">Enters</th><th>Days now → next month</th><th class="l">Latest values</th><th class="l">To fix</th><th class="l">Physician</th></tr></thead><tbody>
+    ${jn.length ? lim(jn, r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b><div class="small muted">${r.pid}</div></td><td>${r.enters.map(e => `<span class="pill">${esc(e)}</span>`).join(" ")}</td>
+      <td class="num">${r.days_now} → ${r.days_next}</td><td class="small">${r.values.map(v => `<span class="lchip ${v.bad ? "H" : v.v == null ? "L" : ""}" title="${v.d ? fmtD(v.d) : "no result"}">${esc(v.t)} ${v.v == null ? "–" : n1(v.v)}</span>`).join(" ")}</td>
+      <td class="small H">${r.flags.map(esc).join(", ")}</td><td class="small">${esc(r.doc)}</td></tr>`) : `<tr><td colspan="6" class="muted">Nobody enters the denominators next month.</td></tr>`}</tbody></table>`;
+  // review prompts
+  const pr = x.prompts, th = x.thresholds;
+  const prBody = `<div class="small muted" style="padding:6px 12px">Decision support – each line asks for a <b>review</b> against the clinic protocol, never a prescription. Thresholds (one editable list at the top of actions.py): TSAT &lt; ${th.tsat_low} or ferritin &lt; ${th.ferritin_low} → iron · Hb &lt; ${th.hb_low} falling or &gt; ${th.hb_high} rising on ESA → ESA dose · PO4 &gt; ${th.po4_high} → binder / diet · iPTH outside ${th.pth_low}–${th.pth_high} → vitamin D / cinacalcet · albumin ≤ ${th.alb_low} → nutrition · Kt/V &lt; ${th.ktv_low} → dialysis prescription. Results older than ${th.max_age_days} days (iPTH 100) are ignored.</div>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Prompts</th><th class="l" style="min-width:360px">Review</th><th class="l">Physician</th><th class="l">Shift</th></tr></thead><tbody>
+    ${lim(pr, r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b><div class="small muted">${r.pid}</div></td><td class="num">${r.items.length}</td>
+      <td class="small" style="white-space:normal">${r.items.map(i => `<div><span class="pill lo">${esc(i.area)}</span> ${esc(i.title)} <span class="muted">· ${esc(i.why)}</span></div>`).join("")}</td><td class="small">${esc(r.doc)}</td><td class="small">${esc(r.shift)}</td></tr>`)}</tbody></table>`;
+  const nav = [["forecast","Forecast"],["needle","Who moves the needle"],["tracker","Lab-week tracker"],["suggest","Exclusion finder"],["joiners","Joining next month"],["prompts","Review prompts"]];
+  $("#main").innerHTML = `<div class="clinicwrap census" id="scwrap" style="overflow-y:auto">${head(x)}
+    <div class="antiles" style="margin:0 0 12px">
+      ${clinicTile("KPIs at risk", x.at_risk.kpis, x.at_risk.kpis ? `${x.at_risk.patients} patients needed` : "all calculated KPIs met", x.at_risk.kpis ? "hi" : "ok")}
+      ${clinicTile("Lab week", `${t.drawn}/${t.total}`, ph, t.risk ? "hi" : t.phase === "during" ? "warn" : "")}
+      ${clinicTile("Exclusion suggestions", sg.length, `${sg.filter(s => s.type === "Anemia").length} anemia · ${sg.filter(s => s.type === "BMD").length} BMD`)}
+      ${clinicTile("Joining " + monthName(x.next_month), jn.length, `${jn.filter(j => j.flags.length).length} with something to fix`, jn.some(j => j.flags.length) ? "warn" : "")}
+      ${clinicTile("Review prompts", pr.length, "patients", "")}
+    </div>
+    <div class="small" style="margin:0 0 10px;display:flex;gap:6px;flex-wrap:wrap">${nav.map(([id, n]) => `<button class="chip" data-actgo="${id}">${n}</button>`).join("")}</div>
+    ${sec("forecast", "Month-end forecast", `${fc.filter(f => f.met === false).length} below target · best case if every still-possible repeat comes back in range`, fcBody, true)}
+    ${sec("needle", "Who moves the needle", `${x.needle.length} KPI${x.needle.length === 1 ? "" : "s"} below target · nearest to the range first`, nd, true)}
+    ${sec("tracker", "Lab-week tracker", `${ph} ${fmtD(t.week[0])} – ${fmtD(t.week[1])} · ${t.drawn}/${t.total} drawn`, trBody, t.phase === "during" || t.phase === "before")}
+    ${sec("suggest", "Exclusion finder", `${sg.length} suggestion${sg.length === 1 ? "" : "s"} · suggestions only`, sgBody, false)}
+    ${sec("joiners", "Patients joining next month", `${jn.length} enter the denominators on 1 ${esc(monthName(x.next_month))}`, jnBody, false)}
+    ${sec("prompts", "Treatment review prompts", `${pr.length} patients · decision support`, prBody, false)}
+  </div>`;
+  scBarHandlers(d);
+  const w = $("#main .clinicwrap");
+  w.onclick = e => { if(e.target.closest("thead")) return;
+    const g = e.target.closest("[data-actgo]"); if(g){ const el = $("#act-" + g.dataset.actgo); if(el){ el.open = true; el.scrollIntoView({behavior:"smooth", block:"start"}); } return; }
+    const p = e.target.closest("[data-p]"); if(p && p.dataset.p) openChart(p.dataset.p); };
+  const ms = $("#main .actmonth"); if(ms) ms.onchange = ev => { S.actMonth = ev.target.value; drawScActions(d); };
+}
+
 function drawScDetail(d, quiet){
   const k = d.kpis.find(x => x.id === S.scKpi); if(!k) return;
   const st = {in:["ok","in target"], out:["hi","out"], excluded:["lo","excluded (out)"], missing:["warn","no result"]};

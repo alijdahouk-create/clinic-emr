@@ -211,6 +211,9 @@ def _excluded(rule, excl):
     return e in excl
 
 
+LAST = {}  # month -> {"pop", "lw_pids"} of the newest compute() (actions.py)
+
+
 def compute(con, month):
     """Every KPI for one month: 'emr' = calculated from the labs the EMR holds (N7 Result extracts + repeats +
     Al Borg), 'sc' = the same rules on the values in that month's score card workbook (the cross-check)."""
@@ -501,6 +504,9 @@ def compute(con, month):
                 removes.setdefault(r["pid"], []).append(f"{k['std']} {k['name']}")
     for x in exc_rows:
         x["removes"] = removes.get(x["pid"], [])
+    # the Action view (actions.py) builds on these exact internals - population, post-repeat values, lab-week
+    # attendance - so it never recalculates anything differently (not sent to the window: sets, sessions)
+    LAST[month] = {"pop": pop, "lw_pids": lw_pids}
     off = official_moh(con, month)  # past months: the official MOH report's own result is the one shown
     for k in out:
         if off and k["id"] in off["kpis"]:

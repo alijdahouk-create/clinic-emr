@@ -133,6 +133,7 @@ class App:
     _an, _an_ver, _an_months = {}, None, None
     _sc_lock = threading.Lock()  # clinic score card: {month: result}, rebuilt when data changes
     _sc, _sc_ver, _sc_months = {}, None, None
+    _act = {}  # KPI tab Action view: {month: actions.build() result}, cleared with the score card
     plock = threading.Lock()
 
     @classmethod
@@ -340,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
             with App._sc_lock:
                 ver = App.view_version()
                 if App._sc_ver != ver:
-                    App._sc, App._sc_ver, App._sc_months = {}, ver, None
+                    App._sc, App._sc_ver, App._sc_months, App._act = {}, ver, None, {}
                 if App._sc_months is None:
                     App._sc_months = SC.months(App.db(), 12)
                 months = App._sc_months
@@ -357,6 +358,41 @@ class Handler(BaseHTTPRequestHandler):
                     App._sc[month] = SC.compute(App.db(), month)
                 res = App._sc.get(month) or {"month": month, "kpis": []}
             return self.send(200, {**res, "months": months})
+        if u.path == "/api/missed":  # scheduled dialysis days without a session (Swidi DB shift), active patients
+            days = max(7, min(120, int((q.get("days") or ["28"])[0] or 28)))
+            return self.send(200, E.missed_sessions(App.db(), days))
+        if u.path == "/api/scorecard/actions":  # KPI tab Action view, Home tile, chart review badge (gated)
+            if not kpi_authorized():
+                return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
+            import scorecard as SC
+            import actions as AC
+            with App._sc_lock:
+                ver = App.view_version()
+                if App._sc_ver != ver:
+                    App._sc, App._sc_ver, App._sc_months, App._act = {}, ver, None, {}
+                if App._sc_months is None:
+                    App._sc_months = SC.months(App.db(), 12)
+                months = App._sc_months
+                cur = time.strftime("%Y-%m")
+                month = (q.get("month") or [""])[0]
+                if (q.get("home") or [""])[0]:  # Home tile: this month once its lab week has started, else the newest one
+                    month = cur if cur in months else (months[0] if months else cur)
+                if not re.fullmatch(r"\d{4}-\d{2}", month or "") or month > cur:
+                    month = cur
+
+                def get(m):
+                    if m not in App._sc or m not in SC.LAST:
+                        App._sc[m] = SC.compute(App.db(), m)
+                    return App._sc[m]
+                if month not in App._act:
+                    App._act[month] = AC.build(App.db(), month, get)
+                res = App._act[month]
+            pid = (q.get("pid") or [""])[0]
+            if pid:  # the patient chart's review badge
+                return self.send(200, {"month": month, "items": next((x["items"] for x in res["prompts"] if x["pid"] == pid), [])})
+            if (q.get("home") or [""])[0]:
+                return self.send(200, {"month": month, "at_risk": res["at_risk"]})
+            return self.send(200, {**res, "months": sorted(set(months) | {cur}, reverse=True)})
         if u.path in ("/api/analytics/hdf", "/api/analytics/bp"):
             if not analytics_authorized():
                 return self.send(403, {"error": "The clinic-wide analytics are not enabled on this PC"})
@@ -495,6 +531,54 @@ class Handler(BaseHTTPRequestHandler):
             # loses the key from its address) still gets in, and the key is the same after every service restart
             return self.send(200, {"ok": True}, headers={
                 "Set-Cookie": f"emr={App.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"})
+        if u.path == "/api/export":  # any list on screen -> a real Excel file in Documents\Clinic EMR exports, opened
+            import openpyxl
+            from openpyxl.styles import Font, PatternFill, Alignment
+            from openpyxl.utils import get_column_letter
+            sheets = [x for x in (body.get("sheets") or []) if isinstance(x, dict)][:40]
+            if not sheets:
+                return self.send(400, {"error": "Nothing to export on this page."})
+            wb = openpyxl.Workbook()
+            wb.remove(wb.active)
+            used = set()
+            for sh in sheets:
+                nm = re.sub(r"[\\/*?:\[\]]", " ", str(sh.get("name") or "Sheet")).strip()[:28] or "Sheet"
+                base, i = nm, 2
+                while nm.lower() in used:
+                    nm, i = f"{base[:25]} {i}", i + 1
+                used.add(nm.lower())
+                ws = wb.create_sheet(nm)
+                cols = [str(c)[:200] for c in (sh.get("columns") or [])][:60]
+                ws.append(cols)
+                for c in ws[1]:
+                    c.font = Font(bold=True, color="FFFFFF")
+                    c.fill = PatternFill("solid", fgColor="123A63")
+                    c.alignment = Alignment(wrap_text=True, vertical="top")
+                for row in (sh.get("rows") or [])[:20000]:
+                    out = []
+                    for v in list(row)[:60]:
+                        t = str(v if v is not None else "").strip()
+                        if re.fullmatch(r"-?\d+(\.\d+)?", t) and not re.fullmatch(r"[12]\d{9}", t) and len(t) < 12:
+                            out.append(float(t) if "." in t else int(t))  # numbers stay numbers; IDs stay text
+                        else:
+                            out.append(t[:32000])
+                    ws.append(out)
+                for i, c in enumerate(cols, 1):
+                    w = max([len(str(c))] + [len(str(r[i - 1])) for r in (sh.get("rows") or [])[:500] if len(r) >= i] or [8])
+                    ws.column_dimensions[get_column_letter(i)].width = min(60, max(8, w + 2))
+                ws.freeze_panes = "A2"
+                if cols:
+                    ws.auto_filter.ref = ws.dimensions
+            title = re.sub(r"[^\w .()-]", " ", str(body.get("title") or "Clinic EMR")).strip()[:60] or "Clinic EMR"
+            folder = os.path.join(os.path.expanduser("~"), "Documents", "Clinic EMR exports")
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"{title} {time.strftime('%Y-%m-%d %H%M%S')}.xlsx")
+            wb.save(path)
+            try:
+                os.startfile(path)
+            except OSError:
+                pass
+            return self.send(200, {"path": path})
         if u.path == "/api/scorecard/exclusions":  # KPI tab: upload an N7 exclusion log / add or remove an exclusion
             if not kpi_authorized():
                 return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
@@ -527,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # never leave the window without an answer
                 return self.send(500, {"error": f"Could not save: {e}"})
             with App._sc_lock:  # every month is calculated again with the new exclusions
-                App._sc = {}
+                App._sc, App._act = {}, {}
             return self.send(200, res)
         if u.path == "/api/rxcheck":  # new medicines on a prescription vs. the patient's current list (names only online)
             pid = str(body.get("pid", ""))

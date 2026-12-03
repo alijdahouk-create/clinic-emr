@@ -2180,6 +2180,63 @@ def build_sessions(sess_rows):
     return out
 
 
+def missed_sessions(con, days=28, upto=None):
+    """Scheduled dialysis days without a session, from the Swidi DB shift: 'Sat...' = Sat / Mon / Wed, 'Sun...' =
+    Sun / Tue / Thu (no dialysis on Friday). The week runs Saturday to Thursday. A session on a non-scheduled day of
+    the same week (a swap / make-up) cancels one missed day of that week. Only days the treatment log already covers
+    count (up to its newest session date) and only from the patient's Swidi DB join date. Active patients only."""
+    last = con.execute("SELECT max(date) FROM records INDEXED BY ix_rec_kind WHERE kind='session' AND date >= '2015'").fetchone()[0]
+    if not last:
+        return {"from": None, "to": None, "rows": []}
+    # today's later shifts are not entered yet: count up to yesterday at the latest
+    hi = min(dt.date.fromisoformat(last[:10]), dt.date.fromisoformat(upto) if upto else dt.date.today() - dt.timedelta(days=1))
+    lo = hi - dt.timedelta(days=days - 1)
+    lo -= dt.timedelta(days=(lo.weekday() - 5) % 7)  # start on a Saturday: whole weeks
+    mfid, _ = master_file(con)
+    pts = {}
+    if mfid:
+        for p, d in con.execute("SELECT pid, data FROM records WHERE file_id=? AND kind='master'", (mfid,)):
+            r = json.loads(d)
+            st = str(r.get("Status") or "").strip().lower()
+            g = str(r.get("Shift") or "").strip().lower()[:3]
+            if st.startswith("active") and g in ("sat", "sun"):
+                pts[p] = {"pid": p, "name": r.get("Name_(N7)") or p, "shift": r.get("Shift"),
+                          "doc": r.get("1ry_physician") or "", "join": to_date(r.get("Join")),
+                          "days": (5, 0, 2) if g == "sat" else (6, 1, 3)}
+    seen = {}
+    for p, d in con.execute("SELECT DISTINCT pid, substr(date,1,10) FROM records INDEXED BY ix_rec_kind "
+                            "WHERE kind='session' AND date >= ? AND date <= ?", (lo.isoformat(), hi.isoformat() + "~")):
+        if p in pts:
+            seen.setdefault(p, set()).add(d)
+    rows = []
+    for p, P in pts.items():
+        start = max(lo, dt.date.fromisoformat(P["join"])) if P["join"] else lo
+        got = seen.get(p, set())
+        missed, extra, net = [], [], 0
+        wk = start - dt.timedelta(days=(start.weekday() - 5) % 7)
+        while wk <= hi:
+            w_miss, w_extra = [], []
+            for i in range(7):
+                d = wk + dt.timedelta(days=i)
+                if d < start or d > hi:
+                    continue
+                iso = d.isoformat()
+                if d.weekday() in P["days"]:
+                    if iso not in got:
+                        w_miss.append(iso)
+                elif iso in got:
+                    w_extra.append(iso)
+            missed += w_miss
+            extra += w_extra
+            net += max(0, len(w_miss) - len(w_extra))
+            wk += dt.timedelta(days=7)
+        if net:
+            rows.append({**{k: P[k] for k in ("pid", "name", "shift", "doc")}, "missed": missed, "makeup": extra,
+                         "net": net, "attended": len(got), "last": max(got) if got else None})
+    rows.sort(key=lambda r: (-r["net"], str(r["name"]).lower()))
+    return {"from": lo.isoformat(), "to": hi.isoformat(), "rows": rows, "patients": len(pts)}
+
+
 def clinic_months(con):
     """Months (YYYY-MM) that have treatment-log sessions, newest first (index-only read of records(kind, date))."""
     return [r[0] for r in con.execute(
