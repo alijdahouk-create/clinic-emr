@@ -393,6 +393,25 @@ class Handler(BaseHTTPRequestHandler):
             if (q.get("home") or [""])[0]:
                 return self.send(200, {"month": month, "at_risk": res["at_risk"]})
             return self.send(200, {**res, "months": sorted(set(months) | {cur}, reverse=True)})
+        if u.path == "/api/analytics/fluid":  # HDF tab: composite fluid balance of the KPI population (gated)
+            if not analytics_authorized():
+                return self.send(403, {"error": "The clinic-wide analytics are not enabled on this PC"})
+            import scorecard as SC
+            month = (q.get("month") or [""])[0]
+            if not re.fullmatch(r"\d{4}-\d{2}", month or ""):
+                return self.send(400, {"error": "month"})
+            with App._sc_lock:  # the same population the KPI tab uses (Swidi DB, > 90 days, lab-week labs)
+                ver = App.view_version()
+                if App._sc_ver != ver:
+                    App._sc, App._sc_ver, App._sc_months, App._act = {}, ver, None, {}
+                if month not in App._sc or month not in SC.LAST:
+                    App._sc[month] = SC.compute(App.db(), month)
+                res, inn = App._sc[month], SC.LAST.get(month) or {}
+            import analytics as A
+            pop, lw = inn.get("pop") or {}, inn.get("lw_pids") or set()
+            rows = [{"pid": p, "name": P["name"], "days": P["days"], **A.patient_fluid(P.get("sessions") or [])}
+                    for p, P in pop.items() if P["days"] > 90 and p in lw]
+            return self.send(200, {"month": month, "lab_week": res.get("lab_week"), "rows": rows})
         if u.path in ("/api/analytics/hdf", "/api/analytics/bp"):
             if not analytics_authorized():
                 return self.send(403, {"error": "The clinic-wide analytics are not enabled on this PC"})

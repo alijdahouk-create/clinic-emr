@@ -1878,6 +1878,28 @@ function drawClinic(kind, d){
   const sel = $("#main .anmonth"); if(sel) sel.onchange = () => { S.anMonth[kind] = sel.value; renderClinic(kind); };
   $$("#main [data-bpv]").forEach(b => b.onclick = () => { S.bpView = b.dataset.bpv; drawClinic(kind, d); });
 }
+// Fluid_Balance sheet of the HDF workbook: per patient, sessions with UF rate <= 13 mL/kg/hr AND post-weight within
+// 1 kg of dry weight (composite fluid balance), all modalities; worst first
+function fluidCard(d){
+  S.fluid = S.fluid || {};
+  const key = d.month + "|" + S.version, F = S.fluid[key];
+  if(!F){
+    if(S.fluidLoading !== key){ S.fluidLoading = key;
+      api("/api/analytics/fluid?month=" + d.month).then(x => { S.fluid[key] = x; S.fluidLoading = null; if(S.cur === "hdf_all") renderClinic("hdf"); })
+        .catch(e => { S.fluid[key] = {rows:[], error:String(e)}; S.fluidLoading = null; }); }
+    return `<div class="card" style="margin-bottom:12px;flex:none"><h3>Fluid balance (composite) <span class="muted">finding the &gt; 90-day lab-week patients of ${monthName(d.month)}… (up to a minute the first time)</span></h3></div>`;
+  }
+  if(!F.lab_week) return `<div class="card" style="margin-bottom:12px;flex:none"><h3>Fluid balance (composite) <span class="muted">${monthName(d.month)} has no lab week yet – the population is the &gt; 90-day patients who attended the lab week</span></h3></div>`;
+  const f = (F.rows || []).filter(r => r.total).slice().sort((a, b) => (a.pct_both ?? 101) - (b.pct_both ?? 101) || String(a.name).localeCompare(String(b.name)));
+  const T = f.reduce((a, r) => ({n:a.n + r.total, uf:a.uf + r.uf_ok, wt:a.wt + r.wt_ok, both:a.both + r.both}), {n:0, uf:0, wt:0, both:0});
+  const pc = (x, n) => n ? Math.round(1000 * x / n) / 10 + "%" : "–";
+  return `<div class="card" style="margin-bottom:12px;flex:none;overflow:auto;max-height:520px"><h3>Fluid balance (composite) <span class="muted"><b>${f.length} patients &gt; 90 days (from the 1st of the month) who attended the lab week ${fmtD(F.lab_week[0])}–${fmtD(F.lab_week[1])}</b> (same population as the DSQI post-MAP KPI) · every session of the month, HD and HDF · UF rate ≤ 13 mL/kg/hr AND post-weight within 1 kg of dry weight · clinic: <b>${T.both} / ${T.n} sessions = ${pc(T.both, T.n)}</b> (UF rate ${pc(T.uf, T.n)} · weight ${pc(T.wt, T.n)})</span></h3>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Total sessions</th><th>Sessions passing UF rate (≤ 13 mL/kg/hr)</th><th>Sessions passing post-dry weight (within 1 kg)</th>
+      <th>Sessions passing BOTH (fluid balance achieved)</th><th>% sessions achieving fluid balance</th><th>Failing UF rate only</th><th>Failing weight only</th><th>Failing both</th></tr></thead><tbody>
+    ${f.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num">${r.total}</td><td class="num">${r.uf_ok}</td><td class="num">${r.wt_ok}</td><td class="num">${r.both}</td>
+      <td class="num" data-v="${r.pct_both ?? ""}"><b>${r.pct_both == null ? "" : r.pct_both + "%"}</b></td>
+      <td class="num">${r.fail_uf || ""}</td><td class="num">${r.fail_wt || ""}</td><td class="num">${r.fail_both || ""}</td></tr>`).join("")}</tbody></table></div>`;
+}
 function drawClinicHdf(d){
   const h = d.dashboard, t = h.tiers, tp = h.tier_pct, n = h.hdf_sessions || 0;
   const bar = [["Below (<23L)","below","hi"],["Near (23-25L)","near","warn"],["25-27L","mid","ok"],["Premium (≥27L)","prem","ok"]];
@@ -1903,6 +1925,7 @@ function drawClinicHdf(d){
     ${d.mismatch.length?`<div class="card" style="margin-bottom:12px;border-left:4px solid var(--hi)"><h3>Modality discrepancies <span class="muted">Swidi DB vs treatment log · ${d.mismatch.length}</span></h3>
       <div class="scroll"><table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>DB says</th><th>Log shows</th><th>HDF</th><th>HD</th><th class="l">Detail</th></tr></thead><tbody>${mm}</tbody></table></div></div>`
       :`<div class="card" style="margin-bottom:12px"><div class="b"><span class="pill ok">No modality discrepancies</span> Every registered patient's DB modality matches their treatment log.</div></div>`}
+    ${fluidCard(d)}
     <div class="card scroll" style="flex:1"><h3>Per patient <span class="muted">click any heading to sort · click a row to open the chart</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
         <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>

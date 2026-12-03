@@ -268,7 +268,11 @@ def patient_fluid(sessions):
     uf_ok = sum(1 for s in sessions if s["m"]["uf_rate_flag"] == "OK")
     wt_ok = sum(1 for s in sessions if s["m"]["wt_pass"] == "Pass")
     both = sum(1 for s in sessions if s["m"]["fluid_pass"] == "Pass")
-    return {"total": total, "uf_ok": uf_ok, "wt_ok": wt_ok, "both": both, "pct_both": _pct(both, total)}
+    # cols G:I - which part failed (sessions with both flags known)
+    f = lambda uf, wt: sum(1 for s in sessions if s["m"]["uf_rate_flag"] and s["m"]["wt_pass"]
+                           and (s["m"]["uf_rate_flag"] != "OK") == uf and (s["m"]["wt_pass"] != "Pass") == wt)
+    return {"total": total, "uf_ok": uf_ok, "wt_ok": wt_ok, "both": both, "pct_both": _pct(both, total),
+            "fail_uf": f(True, False), "fail_wt": f(False, True), "fail_both": f(True, True)}
 
 
 def patient_bp(sessions, med_names):
