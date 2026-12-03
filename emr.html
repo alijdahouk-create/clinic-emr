@@ -369,7 +369,7 @@ function pageSheets(){
 $("#xlexport").onclick = async () => {
   const sheets = pageSheets();
   if(!sheets.length) return alert("There is no list on this page to export.");
-  const tab = S.cur === "home" ? "Home" : S.cur === "census" ? "Census" : S.cur === "sc_all" ? (S.scView === "act" ? "KPI Action" : S.scView === "exc" ? "KPI Exclusions" : "KPI")
+  const tab = S.cur === "home" ? "Home" : S.cur === "missed" ? "Missed sessions" : S.cur === "census" ? "Census" : S.cur === "sc_all" ? (S.scView === "act" ? "KPI Action" : S.scView === "exc" ? "KPI Exclusions" : "KPI")
     : S.cur === "hdf_all" ? "HDF quality" : S.cur === "bp_all" ? "BP MAP" : S.cur === "wecare" ? "WeCare" : (S.charts[S.cur] && S.charts[S.cur].name) || S.cur;
   const b = $("#xlexport"); b.textContent = "Exporting…";
   try { await api("/api/export", {method:"POST", body:JSON.stringify({title:tab, sheets})}); }
@@ -564,12 +564,12 @@ function renderHome(){
       <div class="hcard"><h3>Today's patients <span class="c">${today.length}</span></h3><div class="lst">${todayHtml}</div></div>
       <div class="hcard"><h3>Out-of-target labs <span class="c"><span class="lchip L">▼ low</span> <span class="lchip H">▲ high</span> · latest result · ${oor.length}</span></h3><div class="lst">${oor.slice(0, LIM).map(x => row(x.p, chips(x.o))).join("") || `<div class="empty">All latest labs in target.</div>`}${more(oor.length, "oor")}</div></div>
       <div class="hcard"><h3>No session for 7+ days <span class="c">${away.length}</span></h3><div class="lst">${away.slice(0, LIM).map(p => row(p, `<span class="small muted" title="Last session">${p.last_tx ? fmtD(p.last_tx) : "never"}</span>`)).join("") || `<div class="empty">Everyone dialysed in the last week.</div>`}${more(away.length, "away")}</div></div>
-      <div class="hcard" id="hmissed"><h3>Missed sessions <span class="c">${M ? `${fmtD(M.from)} – ${fmtD(M.to)} · ${missed.length}` : "loading…"}</span></h3><div class="lst">${!M ? `<div class="empty">Checking the treatment log…</div>`
+      <div class="hcard" id="hmissed"><h3><span data-gomissed="1" style="cursor:pointer" title="Open the full list">Missed sessions ›</span> <span class="c">${M ? `${fmtD(M.from)} – ${fmtD(M.to)} · ${missed.length}` : "loading…"}</span></h3><div class="lst">${!M ? `<div class="empty">Checking the treatment log…</div>`
         : missed.slice(0, LIM).map(r => row(r, `<span class="small"><b class="H">${r.net} missed</b><div class="muted" title="${esc("Missed: " + r.missed.map(fmtD).join(", ") + (r.makeup.length ? "\nMake-up / swapped days: " + r.makeup.map(fmtD).join(", ") : ""))}">${r.missed.slice(-4).map(d => fmtD(d).slice(0, 5)).join(", ")}${r.missed.length > 4 ? " …" : ""}</div></span>`)).join("") || `<div class="empty">No missed sessions in the last 4 weeks.</div>`}</div></div>
     </div></div>`;
   $("#main .home").onclick = e => {
     const c = e.target.closest("[data-doc]"); if(c){ HOME.doc = c.dataset.doc; lsSet("emr-home-doc", HOME.doc); return renderHome(); }
-    if(e.target.closest("[data-gomissed]")){ const el = $("#hmissed"); if(el) el.scrollIntoView({behavior:"smooth", block:"start"}); return; }
+    if(e.target.closest("[data-gomissed]")){ S.missDoc = HOME.doc || ""; S.cur = "missed"; return render(); }
     if(e.target.closest("[data-gokpi]")){ S.scView = "act"; S.actMonth = (S.kpiHome && S.kpiHome.data.month) || ""; S.cur = "sc_all"; return render(); }
     const g = e.target.closest("[data-go]");
     if(g){ const w = g.dataset.go;
@@ -578,6 +578,43 @@ function renderHome(){
       $("#search").value = ""; S.cur = "census"; return render(); }
     const r = e.target.closest("[data-p]"); if(r) openChart(r.dataset.p);
   };
+}
+
+/* ---------- missed sessions (full page, from the Home tile) ---------- */
+function renderMissed(){
+  const wk = S.missWeeks || 4, key = wk + "|" + S.version;
+  S.missPage = S.missPage || {};
+  const x = S.missPage[key];
+  const bar = `<div class="bar"><button class="btn" data-mback="1">← Home</button><h2>Missed sessions</h2>
+    <label class="small muted" style="display:flex;align-items:center;gap:6px">Period <select class="mweeks">${[1, 2, 4, 8, 12].map(n => `<option value="${n}" ${n === wk ? "selected" : ""}>last ${n} week${n > 1 ? "s" : ""}</option>`).join("")}</select></label>
+    <label class="small muted" style="display:flex;align-items:center;gap:6px">Physician <select class="mdoc"><option value="">All</option>${[...new Set(S.patients.filter(isActive).map(p => p["Primary physician"]).filter(Boolean))].sort().map(d => `<option ${S.missDoc === d ? "selected" : ""}>${esc(d)}</option>`).join("")}</select></label>
+    <button class="btn" onclick="window.print()">Print</button></div>`;
+  if(!x){
+    $("#main").innerHTML = `<div class="census">${bar}<div class="empty">Checking the treatment log…</div></div>`;
+    wireMissed();
+    api("/api/missed?days=" + wk * 7).then(d => { S.missPage[key] = d; if(S.cur === "missed") renderMissed(); })
+      .catch(e => { $("#main").innerHTML = `<div class="card" style="margin:14px"><div class="b">${esc(String(e))}</div></div>`; });
+    return;
+  }
+  const byPid = Object.fromEntries(S.patients.map(p => [p.pid, p]));
+  const rows = x.rows.filter(r => !S.missDoc || ((byPid[r.pid] || {})["Primary physician"] || r.doc) === S.missDoc);
+  const total = rows.reduce((a, r) => a + r.net, 0);
+  $("#main").innerHTML = `<div class="census">${bar}
+    <div class="small muted">Scheduled dialysis days from the Swidi DB shift — Sat… = Sat / Mon / Wed, Sun… = Sun / Tue / Thu (no Friday), week Saturday–Thursday — with no session, <b>${fmtD(x.from)} – ${fmtD(x.to)}</b> (up to yesterday, only days the treatment log covers; from the patient's join date). A session on another day of the same week is a make-up and cancels one missed day. Active patients only. ⤓ Excel exports this list.</div>
+    <div class="antiles" style="margin:2px 0">${clinicTile("Patients with missed sessions", rows.length, `of ${x.patients} active patients with a shift`, rows.length ? "hi" : "ok")}${clinicTile("Missed sessions", total, "after make-up days", total ? "hi" : "ok")}</div>
+    <div class="card scroll" style="flex:1"><h3>Missed sessions <span class="muted">click a patient to open the chart · click a heading to sort</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">ID</th><th class="l">Shift</th><th class="l">Physician</th><th class="num">Missed</th><th class="l">Missed dates</th><th class="l">Make-up / swapped days</th><th class="num">Sessions attended</th><th class="l">Last session</th></tr></thead><tbody>
+      ${rows.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="small" style="font-family:Consolas,monospace">${r.pid}</td><td class="small">${esc(r.shift || "")}</td>
+        <td class="small">${esc((byPid[r.pid] || {})["Primary physician"] || r.doc || "")}</td><td class="num H" style="font-weight:700">${r.net}</td>
+        <td class="small">${r.missed.map(d => `<div>${actDay(d)}</div>`).join("")}</td><td class="small">${r.makeup.map(d => `<div>${actDay(d)}</div>`).join("")}</td>
+        <td class="num">${r.attended}</td><td>${r.last ? fmtD(r.last) : '<span class="muted">none in the period</span>'}</td></tr>`).join("") || `<tr><td colspan="9" class="muted">No missed sessions in this period.</td></tr>`}</tbody></table></div></div>`;
+  wireMissed();
+}
+function wireMissed(){
+  const b = $("#main [data-mback]"); if(b) b.onclick = () => { S.cur = "home"; render(); };
+  const w = $("#main .mweeks"); if(w) w.onchange = () => { S.missWeeks = +w.value; renderMissed(); };
+  const d = $("#main .mdoc"); if(d) d.onchange = () => { S.missDoc = d.value; renderMissed(); };
+  const t = $("#main tbody"); if(t) t.onclick = e => { const tr = e.target.closest("[data-p]"); if(tr) openChart(tr.dataset.p); };
 }
 
 /* ---------- prescriptions ---------- */
@@ -2359,7 +2396,7 @@ function render(quiet){
   const pane = $("#pane") || $("#main .scroll");
   if(quiet && pane) scrollMemo[S.cur] = pane.scrollTop;
   renderTabs();
-  if(S.cur==="home") renderHome(); else if(S.cur==="census") renderCensus(); else if(S.cur==="alborg") renderAlborg(); else if(S.cur==="wecare") renderWecare(); else if(S.cur==="setup") renderSetup();
+  if(S.cur==="home") renderHome(); else if(S.cur==="missed") renderMissed(); else if(S.cur==="census") renderCensus(); else if(S.cur==="alborg") renderAlborg(); else if(S.cur==="wecare") renderWecare(); else if(S.cur==="setup") renderSetup();
   else if(S.cur==="hdf_all") renderClinic("hdf"); else if(S.cur==="bp_all") renderClinic("bp"); else if(S.cur==="sc_all") renderScorecard(); else renderChart(S.cur);
   const p2 = $("#pane") || $("#main .scroll");
   if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
