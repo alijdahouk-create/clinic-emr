@@ -393,7 +393,9 @@ def clinic_bp(patients):
         summary.append({"pid": p["pid"], "name": p["name"], "flagged": bp["flagged"],
                         "pre_high": bp["pre_high"], "post_high": bp["post_high"],
                         "avg_map_post": bp["avg_map_post"], "driver": bp["driver"],
-                        "meds": bp["meds"], "ddi": bp["ddi"]})  # [{name, class}] from the current home-med list
+                        "meds": bp["meds"], "ddi": bp["ddi"],  # [{name, class}] from the current home-med list
+                        # every session's post- and pre-MAP, for the per-session pivot (one row per patient)
+                        "sess": [[r["date"], r["map_post"], r["map_pre"]] for r in bp["sessions"]]})
         for r in bp["sessions"]:
             if r["map_post"] is not None and r["map_post"] > 105:  # High_PostMAP_Review: Post-MAP > 105
                 worklist.append({"pid": p["pid"], "name": p["name"], **r})

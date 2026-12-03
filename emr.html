@@ -222,6 +222,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12px}
   <div class="brand">Clinic EMR <span id="clinicname"></span> <small id="authorby"></small></div>
   <input id="search" placeholder="Search patient name or ID…" autocomplete="off">
   <div id="scan"><span class="dot"></span><span id="scantext">connecting…</span>
+    <button class="tbtn" id="refresh" title="Calculate the KPIs, HDF / BP, Home and census again from the data already read (no rescan of the shared folder)">⟳ Refresh</button>
     <button class="tbtn" id="xlexport" title="Export the lists on this page to Excel (opens in Excel; saved in Documents\Clinic EMR exports)">⤓ Excel</button>
     <button class="tbtn" id="scannow" title="Look for new or changed files now">Scan now</button>
     <button class="tbtn" id="theme" title="Light / dark">◐</button>
@@ -355,9 +356,13 @@ function pageSheets(){
     const name = ((h && h.innerText) || ($("#main h2") || {}).innerText || "List").split("\n")[0].trim();
     const head = t.tHead ? t.tHead.rows[t.tHead.rows.length - 1] : null;
     const cols = head ? [...head.cells].map(c => c.innerText.replace(/\s+/g, " ").trim()) : [];
-    const rows = [...t.tBodies[0].rows].filter(r => r.offsetParent !== null || r.closest("details"))
-      .map(r => [...r.cells].map(c => c.innerText.replace(/\s*\n\s*/g, " · ").replace(/\s+/g, " ").trim()));
-    out.push({name, columns:cols, rows});
+    const vis = [...t.tBodies[0].rows].filter(r => r.offsetParent !== null || r.closest("details"))
+      .filter(r => r.cells.length);
+    const marks = [];  // red / high cells keep their colour in Excel
+    vis.forEach((r, i) => [...r.cells].forEach((c, j) => { if(c.classList.contains("H") || c.querySelector(".H,.pill.hi")) marks.push([i, j]); }));
+    out.push({name, columns:cols, rows:vis.map(r => [...r.cells].map(c => c.innerText
+      .split(/\s*\n\s*/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n")  // one item per line (meds...)
+      .replace(/\s*[▲▼]\s*(high|low)?$/i, ""))), marks});  // '120.8 ▲ high' -> 120.8 (the red colour stays)
   });
   return out;
 }
@@ -370,6 +375,13 @@ $("#xlexport").onclick = async () => {
   try { await api("/api/export", {method:"POST", body:JSON.stringify({title:tab, sheets})}); }
   catch(e){ alert("Not exported: " + e); }
   b.textContent = "⤓ Excel";
+};
+$("#refresh").onclick = async () => {
+  const b = $("#refresh"); b.textContent = "Refreshing…";
+  try { await api("/api/refresh", {method:"POST"}); } catch(e){ alert("Not refreshed: " + e); }
+  S.sc = {}; S.act = {}; S.an = {}; S.scExc = {}; S.kpr = {}; S.kpiHome = null; S.missedData = null;
+  S.version = -1; await poll(); render(true);
+  b.textContent = "⟳ Refresh";
 };
 $("#scannow").onclick = () => api("/api/scan", {method:"POST"}).then(poll);
 
@@ -1827,6 +1839,7 @@ function drawClinic(kind, d){
   const w = $("#main .clinicwrap"); if(w) w.onclick = e => {
     const tr = e.target.closest("[data-p]"); if(tr && tr.dataset.p) openChart(tr.dataset.p); };
   const sel = $("#main .anmonth"); if(sel) sel.onchange = () => { S.anMonth[kind] = sel.value; renderClinic(kind); };
+  $$("#main [data-bpv]").forEach(b => b.onclick = () => { S.bpView = b.dataset.bpv; drawClinic(kind, d); });
 }
 function drawClinicHdf(d){
   const h = d.dashboard, t = h.tiers, tp = h.tier_pct, n = h.hdf_sessions || 0;
@@ -1858,7 +1871,47 @@ function drawClinicHdf(d){
         <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>
         <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead><tbody>${pr}</tbody></table></div></div>`;
 }
+// BP / MAP pivot (owner, 2026-12-03): one row per patient, one column per session date, post-MAP in each cell,
+// red when above 105 - the layout of the doctor's MAP_allmonth sheet. ⤓ Excel keeps the red cells.
+function bpViewBar(){
+  const v = S.bpView === "pivot" ? "pivot" : "sum";
+  return `<button class="btn ${v === "sum" ? "on" : ""}" data-bpv="sum">Summary</button><button class="btn ${v === "pivot" ? "on" : ""}" data-bpv="pivot" title="One row per patient, every session's post-MAP, > 105 in red">Per session (pivot)</button>`;
+}
+function drawBpPivot(d){
+  const pre = S.bpPre === true;  // show pre-MAP instead of post-MAP
+  const byPid = Object.fromEntries(S.patients.map(p => [p.pid, p]));
+  const dates = [...new Set(d.summary.flatMap(r => (r.sess || []).map(x => String(x[0]).slice(0, 10))))].sort();
+  const rows = d.summary.map(r => {
+    const by = {};
+    (r.sess || []).forEach(x => { const v = pre ? x[2] : x[1]; if(v != null) by[String(x[0]).slice(0, 10)] = v; });
+    const vals = Object.values(by), hi = vals.filter(v => v > 105).length;
+    const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+    return {r, by, n:vals.length, hi, avg, p:byPid[r.pid] || {}};
+  }).filter(x => x.n).sort((a, b) => (b.avg ?? 0) - (a.avg ?? 0));
+  const ok = rows.filter(x => x.avg <= 105).length, ns = rows.reduce((a, x) => a + x.n, 0), nh = rows.reduce((a, x) => a + x.hi, 0);
+  const dl = dt => { const x = new Date(dt + "T00:00"); return `${x.toLocaleDateString("en-GB", {weekday:"short"})}<br>${dt.slice(8, 10)}/${dt.slice(5, 7)}`; };
+  const body = rows.map(x => `<tr class="click" data-p="${x.r.pid}"><td><b>${esc(x.r.name)}</b></td><td class="small" style="font-family:Consolas,monospace">${x.r.pid}</td><td class="small">${esc(x.p.shift || "")}</td>
+    ${dates.map(dt => { const v = x.by[dt]; return v == null ? "<td></td>" : `<td class="num ${v > 105 ? "H" : ""}" ${v > 105 ? 'style="background:var(--hi-bg)"' : ""}>${n1(v)}</td>`; }).join("")}
+    <td class="num ${x.avg > 105 ? "H" : ""}" ${x.avg > 105 ? 'style="background:var(--hi-bg);font-weight:700"' : 'style="font-weight:700"'}>${x.avg == null ? "" : Math.round(x.avg * 10) / 10}</td>
+    <td class="num ${x.hi ? "H" : ""}">${x.hi}</td><td class="num">${x.n}</td><td class="num">${Math.round(100 * x.hi / x.n)}%</td></tr>`).join("");
+  $("#main").innerHTML = `<div class="clinicwrap census">
+    <div class="bar"><h2>BP / MAP <span class="muted small">${monthName(d.month)} · ${rows.length} active patients with ${pre ? "pre" : "post"}-MAP readings</span></h2>${monthPick("bp", d)}${bpViewBar()}
+      <label class="small" style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" class="bppre" ${pre ? "checked" : ""}> Pre-MAP instead of post-MAP</label>
+      <button class="btn" onclick="window.print()">Print</button>
+      <span class="small muted">Every session of the month · MAP = (systolic + 2 × diastolic) ÷ 3 · red = above 105 · sorted by average (highest first) · click a heading to sort · ⤓ Excel keeps the colours</span></div>
+    ${d.readings === 0 ? `<div class="card" style="margin:0 0 12px;border-left:4px solid var(--warn);padding:10px 14px"><b>No blood-pressure readings for ${monthName(d.month)} yet.</b> <span class="small">Choose an earlier month.</span></div>` : ""}
+    <div class="antiles" style="margin:4px 0 12px">
+      ${clinicTile(`Patients, average ${pre ? "pre" : "post"}-MAP ≤ 105`, `${ok} / ${rows.length}`, rows.length ? Math.round(1000 * ok / rows.length) / 10 + "% · all active patients (not the KPI population)" : "", ok === rows.length ? "ok" : "warn")}
+      ${clinicTile(`Sessions ${pre ? "pre" : "post"}-MAP ≤ 105`, `${ns - nh} / ${ns}`, ns ? Math.round(1000 * (ns - nh) / ns) / 10 + "%" : "", nh ? "warn" : "ok")}
+      ${clinicTile("Sessions > 105", nh, `${rows.filter(x => x.hi).length} patients`, nh ? "hi" : "ok")}
+    </div>
+    <div class="card scroll" style="flex:1"><h3>${pre ? "Pre" : "Post"}-MAP per session <span class="muted">${dates.length} session days · ${rows.length} patients</span></h3>
+      <table class="g lined sortable"><thead><tr><th class="l" style="min-width:220px">Patient</th><th class="l">ID</th><th class="l">Shift</th>${dates.map(dt => `<th class="num" style="min-width:46px">${dl(dt)}</th>`).join("")}
+        <th class="num">Average</th><th class="num">Sessions &gt; 105</th><th class="num">Sessions</th><th class="num">% &gt; 105</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  const cb = $("#main .bppre"); if(cb) cb.onchange = () => { S.bpPre = cb.checked; drawBpPivot(d); };
+}
 function drawClinicBp(d){
+  if(S.bpView === "pivot") return drawBpPivot(d);
   const list = [...d.summary].sort((a, b) => b.flagged - a.flagged || String(a.name).localeCompare(String(b.name)));
   const sm = list.map(r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="num ${r.flagged?'H':''}">${r.flagged}</td>
     <td class="num ${r.pre_high?'H':''}">${r.pre_high}</td><td class="num ${r.post_high?'H':''}">${r.post_high}</td>
@@ -1870,8 +1923,10 @@ function drawClinicBp(d){
     <td>${r.flag&&r.flag!=="OK"?`<span class="pill ${r.flag==="Pre & Post High"?'hi':'warn'}">${esc(r.flag)}</span>`:''}</td>
     <td>${r.driver&&r.driver!=="-"?`<span class="pill ${/Fluid/.test(r.driver)?'warn':/No AntiHTN/.test(r.driver)?'hi':''}">${esc(r.driver)}</span>`:''}</td></tr>`).join("");
   $("#main").innerHTML = `<div class="clinicwrap census">
-    <div class="bar"><h2>BP / MAP <span class="muted small">${monthName(d.month)} · ${d.totals.patients} active patients (Swidi DB)</span></h2>${monthPick("bp", d)}<button class="btn" onclick="window.print()">Print</button>
+    <div class="bar"><h2>BP / MAP <span class="muted small">${monthName(d.month)} · ${d.totals.patients} active patients (Swidi DB)</span></h2>${monthPick("bp", d)}${bpViewBar()}<button class="btn" onclick="window.print()">Print</button>
       <span class="small muted">Owner view — antihypertensives are a text match, not a verified formulary. Not published to other clinics unless you switch it on.</span></div>
+    ${d.readings === 0 ? `<div class="card" style="margin:0 0 12px;border-left:4px solid var(--warn);padding:10px 14px"><b>No blood-pressure readings for ${monthName(d.month)} yet.</b>
+      <span class="small">The sessions of this month come from a sheet without blood pressure or weights (e.g. the HDF eligibility list); the BP figures appear once the month's N7 treatment log is on the shared folder. Choose an earlier month above.</span></div>` : ""}
     <div class="antiles" style="margin:4px 0 12px">
       ${clinicTile("Patients", d.totals.patients, "")}
       ${clinicTile("Post-MAP > 105", d.totals.flagged_sessions, "flagged sessions", d.totals.flagged_sessions?"hi":"ok")}

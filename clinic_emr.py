@@ -405,13 +405,21 @@ class Handler(BaseHTTPRequestHandler):
                 if App._an_months is None:
                     App._an_months = E.clinic_months(App.db())
                 months = App._an_months
+                bp = u.path.endswith("bp")
+                key = "map_post" if bp else "tcv"
+                readings = lambda P: sum(1 for p in P for s in p["sessions"] if s["m"].get(key) is not None)
+
+                def load(m):
+                    if m not in App._an:                      # Swidi-active patients, this month's sessions only
+                        App._an[m] = E.clinic_analytics(App.db(), m) if m else []
+                    return App._an[m]
                 month = (q.get("month") or [""])[0]
                 if month not in months:
-                    month = months[0] if months else ""
-                if month not in App._an:                      # Swidi-active patients, this month's sessions only
-                    App._an[month] = E.clinic_analytics(App.db(), month) if month else []
-                pts = App._an[month]
-            return self.send(200, {**fn(pts), "month": month, "months": months})
+                    # no month chosen: the newest month that has readings (a new month may only have a sheet without
+                    # BP yet, e.g. the 'HDF eligibility' list - its sessions have no blood pressure or weights)
+                    month = next((m for m in months[:3] if readings(load(m))), months[0] if months else "")
+                pts = load(month)
+            return self.send(200, {**fn(pts), "month": month, "months": months, "readings": readings(pts)})
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())
@@ -531,6 +539,13 @@ class Handler(BaseHTTPRequestHandler):
             # loses the key from its address) still gets in, and the key is the same after every service restart
             return self.send(200, {"ok": True}, headers={
                 "Set-Cookie": f"emr={App.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000"})
+        if u.path == "/api/refresh":  # ⟳ Refresh: drop every calculated result (KPIs, actions, HDF / BP, patient list)
+            # and calculate again from the data already read - no rescan of the share. No lock: a calculation that
+            # is running now (it can take a minute) must not make the button wait; the next request rebuilds.
+            App._sc, App._act, App._sc_ver, App._sc_months = {}, {}, None, None
+            App._an, App._an_ver, App._an_months = {}, None, None
+            App.plist = (-2, App.plist[1])                     # the census list is rebuilt in the background
+            return self.send(200, {"ok": True})
         if u.path == "/api/export":  # any list on screen -> a real Excel file in Documents\Clinic EMR exports, opened
             import openpyxl
             from openpyxl.styles import Font, PatternFill, Alignment
@@ -563,10 +578,25 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             out.append(t[:32000])
                     ws.append(out)
+                wrap = Alignment(wrap_text=True, vertical="top")
+                for row in ws.iter_rows(min_row=2):
+                    for c in row:
+                        if isinstance(c.value, str) and "\n" in c.value:
+                            c.alignment = wrap  # one item per line (e.g. each medicine on its own line)
+                        elif c.value is not None:
+                            c.alignment = Alignment(vertical="top")
                 for i, c in enumerate(cols, 1):
-                    w = max([len(str(c))] + [len(str(r[i - 1])) for r in (sh.get("rows") or [])[:500] if len(r) >= i] or [8])
+                    w = max([len(str(c))] + [max(len(x) for x in str(r[i - 1]).split("\n")) for r in (sh.get("rows") or [])[:500]
+                                             if len(r) >= i] or [8])
                     ws.column_dimensions[get_column_letter(i)].width = min(60, max(8, w + 2))
-                ws.freeze_panes = "A2"
+                red, redf = PatternFill("solid", fgColor="FDECEA"), Font(color="C62828", bold=True)
+                for m in (sh.get("marks") or [])[:200000]:  # cells shown red in the window (above target)
+                    try:
+                        c = ws.cell(row=int(m[0]) + 2, column=int(m[1]) + 1)
+                    except (TypeError, ValueError, IndexError):
+                        continue
+                    c.fill, c.font = red, redf
+                ws.freeze_panes = "B2" if len(cols) > 8 else "A2"
                 if cols:
                     ws.auto_filter.ref = ws.dimensions
             title = re.sub(r"[^\w .()-]", " ", str(body.get("title") or "Clinic EMR")).strip()[:60] or "Clinic EMR"
