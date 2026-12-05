@@ -18,7 +18,8 @@ import re
 import emr_core as E
 import scorecard as SC
 
-DUE_SOON_DAYS = 30  # 'due soon' this many days before the renewal date
+# renewals are by MONTH (owner, 2026-12-05): due in the month one year (echo: 6 months) after the WeCare request /
+# echo - 'due now' during that month, 'due soon' the month before, 'overdue' once the month has passed
 RULES = [
     {"key": "bmd_nc", "n7": r"exclusion_?0*4(?!\d)", "label": "BMD non-compliance (DVEXCLUSION_004)",
      "what": "Family meeting – WeCare non-compliance request (MOH Referral, Dvexclusion_004)",
@@ -40,12 +41,6 @@ ECHO_DOC = re.compile(r"echo", re.I)
 NOT_CARDIAC = re.compile(r"doppler|duplex|vac", re.I)  # vascular-access ultrasound reports are not the cardiac echo
 
 
-def _add_months(d, n):
-    m = d.month - 1 + n
-    y, m = d.year + m // 12, m % 12 + 1
-    return dt.date(y, m, min(d.day, [31, 29 if y % 4 == 0 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]))
-
-
 def _d(s):
     try:
         return dt.date.fromisoformat(str(s)[:10])
@@ -53,12 +48,22 @@ def _d(s):
         return None
 
 
-def _state(next_due, today):
-    if next_due is None:
+def _due_month(d, months):
+    """The month (first day) that is `months` after the month of d."""
+    m = d.month - 1 + months
+    return dt.date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def _state(due, today):
+    """due = first day of the due month."""
+    if due is None:
         return "missing"
-    if next_due < today:
+    cur = dt.date(today.year, today.month, 1)
+    if due < cur:
         return "overdue"
-    return "due soon" if (next_due - today).days <= DUE_SOON_DAYS else "ok"
+    if due == cur:
+        return "due now"
+    return "due soon" if due == _due_month(cur, 1) else "ok"
 
 
 def _active_exclusions(con, today):
@@ -133,27 +138,28 @@ def build(con, today=None):
                 # one renewal per year, done in January or in the December before it
                 cycle_start = dt.date(today.year, 12, 1) if today.month == 12 else dt.date(today.year - 1, 12, 1)
                 done = last is not None and last >= cycle_start
+                jan = dt.date(cycle_start.year + 1, 1, 1)  # due month: January (December before also counts)
                 if done:
-                    next_due, st = dt.date(cycle_start.year + 1, 12, 1), "ok"
+                    next_due, st = dt.date(cycle_start.year + 2, 1, 1), "ok"
                 elif today.month in (12, 1):
-                    next_due, st = dt.date(cycle_start.year + 1, 1, 31), "due now"
+                    next_due, st = jan, "due now"
                 else:
-                    next_due, st = dt.date(cycle_start.year + 1, 1, 31), ("missing" if not docs else "overdue")
+                    next_due, st = jan, ("missing" if not docs else "overdue")
             else:
-                next_due = _add_months(last, rule["months"]) if last else None
+                next_due = _due_month(last, rule["months"]) if last else None
                 st = _state(next_due, today)
             item = {"pid": p, "name": m["name"], "shift": m["shift"], "doc": m["doc"], "rule": rule["key"],
                     "label": rule["label"], "what": rule["what"], "n7_code": e.get("code"), "n7_text": e.get("text"),
                     "n7_from": e.get("from"), "n7_until": e.get("until"), "n7_src": e["src"],
-                    "last": last.isoformat() if last else None, "next": next_due.isoformat() if next_due else None,
+                    "last": last.isoformat() if last else None, "next": next_due.isoformat()[:7] if next_due else None,
                     "status": st, "wecare_id": docs[0]["id"] if docs else None,
                     "wecare_status": docs[0].get("status") if docs else None, "wecare_count": len(docs)}
             if rule.get("echo_months"):
                 ev = sorted(echo.get(p, []), reverse=True)
                 le = ev[0][0] if ev else None
-                nd = _add_months(le, rule["echo_months"]) if le else None
+                nd = _due_month(le, rule["echo_months"]) if le else None
                 item.update(echo_last=le.isoformat() if le else None, echo_src=ev[0][1] if ev else None,
-                            echo_next=nd.isoformat() if nd else None, echo_status=_state(nd, today))
+                            echo_next=nd.isoformat()[:7] if nd else None, echo_status=_state(nd, today))
             out.append(item)
     rank = {"missing": 0, "overdue": 1, "due now": 2, "due soon": 3, "ok": 4}
     worst = lambda x: min(rank.get(x["status"], 5), rank.get(x.get("echo_status") or "ok", 5))

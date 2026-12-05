@@ -1737,13 +1737,13 @@ function wcDueCard(){
     <summary class="b" style="cursor:pointer"><b>WeCare updates due: ${x.todo}</b> <span class="muted small">of ${x.items.length} active N7 exclusions that need WeCare documentation · N7 log ${x.log ? esc(x.log.file) + " (" + fmtD(x.log.date) + ")" : "– none found"}</span>
       <label class="small" style="margin-left:12px;cursor:pointer"><input type="checkbox" id="wdall" ${all ? "checked" : ""}> show the up-to-date ones too</label></summary>
     <div class="small muted" style="padding:0 12px 6px">${x.rules.map(r => `<b>${esc(r.label)}</b>: ${esc(r.what)}`).join(" · ")}. Cancelled / disapproved WeCare requests do not count. Only the clinic's active patients.</div>
-    <div style="overflow:auto;max-height:420px"><table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">N7 exclusion (active)</th><th class="l">What to do</th><th class="l">Last on WeCare</th><th class="l">Next due</th><th class="l">WeCare</th><th class="l">Echo (last → next)</th><th class="l">Echo</th><th class="l">Physician</th></tr></thead><tbody>
+    <div style="overflow:auto;max-height:420px"><table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">N7 exclusion (active)</th><th class="l">What to do</th><th class="l">Last on WeCare</th><th class="l">Due month</th><th class="l">WeCare</th><th class="l">Echo (last → next)</th><th class="l">Echo</th><th class="l">Physician</th></tr></thead><tbody>
     ${items.map(i => `<tr class="click" data-wp="${i.pid}"><td><b>${esc(i.name)}</b><div class="small muted">${i.pid} · ${esc(i.shift)}</div></td>
       <td class="small"><b>${esc(i.n7_code || "")}</b> ${esc(i.label)}<div class="muted">since ${fmtD(i.n7_from)}${i.n7_src !== "N7 log" ? " · " + esc(i.n7_src) : ""}</div></td>
       <td class="small" style="white-space:normal;max-width:320px">${esc(i.what)}</td>
       <td class="small">${i.last ? fmtD(i.last) + (i.wecare_id ? ` <span class="muted">#${i.wecare_id}</span>` : "") : '<span class="muted">none</span>'}</td>
-      <td class="small">${i.next ? fmtD(i.next) : ""}</td><td>${pill(i.status)}</td>
-      <td class="small">${i.echo_status ? (i.echo_last ? fmtD(i.echo_last) + " → " + fmtD(i.echo_next) + `<div class="muted">${esc(i.echo_src || "")}</div>` : '<span class="muted">no echo found</span>') : ""}</td>
+      <td class="small"><b>${i.next ? monthName(i.next) : ""}</b></td><td>${pill(i.status)}</td>
+      <td class="small">${i.echo_status ? (i.echo_last ? fmtD(i.echo_last) + " → <b>" + monthName(i.echo_next) + "</b>" + `<div class="muted">${esc(i.echo_src || "")}</div>` : '<span class="muted">no echo found</span>') : ""}</td>
       <td>${i.echo_status ? pill(i.echo_status) : ""}</td><td class="small">${esc(i.doc)}</td></tr>`).join("") || `<tr><td colspan="9" class="muted">Every active exclusion is up to date on WeCare.</td></tr>`}</tbody></table></div></details>`;
 }
 function drawWecare(msg){
