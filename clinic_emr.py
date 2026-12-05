@@ -444,6 +444,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, setup_wizard.current())
         if u.path == "/api/wecare":  # WeCare tab: is a login saved, did the last sign-in work
             return self.send(200, {**wecare.status(), "docs": wecare.DOCS})
+        if u.path == "/api/wecare/due":  # WeCare updates due for the active N7 exclusions (reminders.py)
+            import reminders
+            ver = (App.view_version(), time.strftime("%Y-%m-%d"), wecare.STATE.get("last_sync"))
+            if getattr(App, "_due", (None,))[0] != ver:
+                App._due = (ver, reminders.build(App.db()))
+            return self.send(200, App._due[1])
         if u.path == "/api/wecare/list":  # the clinic-wide WeCare worklist (all synced requests, light form)
             return self.send(200, wecare.all_rows(App.db()))
         if u.path == "/api/wecare/request":  # one request's approvals, notes, attachments (fetched once, then kept)

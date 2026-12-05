@@ -64,6 +64,8 @@ body.viewer #scannow,body.viewer #setupbtn,body.viewer .wclogin,body.viewer [dat
 body.viewer [data-rxnew],body.viewer .story [data-goreview]{display:none!important}
 .revbox{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:var(--panel2);border:1px solid var(--line)}
 .revbox.done{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
+/* embedded in My Patients: the flow sheet only (patient navigation is My Patients' own) */
+body.embed #top,body.embed #tabs,body.embed .story,body.embed .acts,body.embed .knav{display:none!important}
 @media print{#top,#tabs,.story,.acts,#kyear,#kprint,.bar .small,.knav,.revbox{display:none!important}
   table.kpitable td.kmiss{background:#fff4d6!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   table.kpitable td.kexc{background:#eceff1!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -241,6 +243,8 @@ let tok = urlTok || sessionStorage.getItem("emrt") || lsTok();
 try{ if(urlTok){ localStorage.setItem("emrt", tok); } sessionStorage.setItem("emrt", tok); }catch(e){}
 // My Patients app opens a chart directly: ...?t=KEY&p=<10-digit ID>
 const urlPid = ((location.search + location.hash).match(/[?&#]p=([12]\d{9})/)||[])[1];
+// My Patients shows a patient's KPI flow sheet inside its own window: ...?t=KEY&p=<ID>&embed=kpi -> only that sheet
+const embedKpi = /[?&#]embed=kpi\b/.test(location.search + location.hash);
 history.replaceState(null, "", "/");
 const H = {"X-Token": tok};
 const setTok = t => { tok = t; H["X-Token"] = t; try{ sessionStorage.setItem("emrt", t); localStorage.setItem("emrt", t); }catch(e){}
@@ -558,6 +562,7 @@ function renderHome(){
       <button class="tile t-hi" data-go="oor"><div class="n">${oor.length}</div><div class="l">Out-of-target labs (latest)</div></button>
       <button class="tile t-warn" data-go="away"><div class="n">${away.length}</div><div class="l">No session for 7+ days</div></button>
       <button class="tile t-hi" data-gomissed="1" title="Scheduled dialysis days (Sat/Mon/Wed or Sun/Tue/Thu from the Swidi DB shift) without a session, last 4 weeks"><div class="n">${missed ? missed.length : "…"}</div><div class="l">Missed sessions · 4 weeks</div></button>
+      ${(() => { const x = wcDue(); return `<button class="tile ${x && x.todo ? "t-hi" : "t-ok"}" data-gowc="1" title="Active N7 exclusions whose WeCare documentation (or echo) is missing, overdue or due now"><div class="n">${x ? x.todo : "…"}</div><div class="l">WeCare updates due</div></button>`; })()}
       ${S.kpi ? homeKpiTile() : ""}
     </div>
     <div class="hgrid">
@@ -569,6 +574,7 @@ function renderHome(){
     </div></div>`;
   $("#main .home").onclick = e => {
     const c = e.target.closest("[data-doc]"); if(c){ HOME.doc = c.dataset.doc; lsSet("emr-home-doc", HOME.doc); return renderHome(); }
+    if(e.target.closest("[data-gowc]")){ S.cur = "wecare"; return render(); }
     if(e.target.closest("[data-gomissed]")){ S.missDoc = HOME.doc || ""; S.cur = "missed"; return render(); }
     if(e.target.closest("[data-gokpi]")){ S.scView = "act"; S.actMonth = (S.kpiHome && S.kpiHome.data.month) || ""; S.cur = "sc_all"; return render(); }
     const g = e.target.closest("[data-go]");
@@ -1712,6 +1718,34 @@ function renderWecare(msg){
   if(!S.wc) $("#main").innerHTML = `<div class="empty">Loading…</div>`; else drawWecare(msg);
   api("/api/wecare").then(w => { S.wc = w; if(S.cur==="wecare") drawWecare(msg); });
 }
+// WeCare updates due (reminders.py): each exclusion ACTIVE in the newest N7 log needs its WeCare request renewed
+const DUE_PILL = {missing:["hi","not on WeCare"], overdue:["hi","overdue"], "due now":["warn","due now"], "due soon":["warn","due soon"], ok:["ok","up to date"]};
+function wcDue(){
+  if(!S.wdue || S.wdue.ver !== S.version){
+    if(!S.wdueLoading){ S.wdueLoading = true;
+      api("/api/wecare/due").then(x => { S.wdue = {ver:S.version, data:x}; S.wdueLoading = false;
+        if(S.cur === "wecare") drawWecare(); else if(S.cur === "home") renderHome(); }).catch(() => { S.wdueLoading = false; }); }
+  }
+  return S.wdue && S.wdue.data;
+}
+function wcDueCard(){
+  const x = wcDue();
+  if(!x) return `<div class="card" style="flex:none;margin-bottom:10px"><h3>WeCare updates due <span class="muted">checking the N7 exclusion log…</span></h3></div>`;
+  const all = S.wdueAll, items = x.items.filter(i => all || i.status !== "ok" || (i.echo_status && i.echo_status !== "ok"));
+  const pill = st => { const p = DUE_PILL[st] || ["", st]; return `<span class="pill ${p[0]}">${p[1]}</span>`; };
+  return `<details class="card" style="flex:none;margin-bottom:10px;border-left:4px solid ${x.todo ? "var(--hi)" : "var(--ok)"}" open>
+    <summary class="b" style="cursor:pointer"><b>WeCare updates due: ${x.todo}</b> <span class="muted small">of ${x.items.length} active N7 exclusions that need WeCare documentation · N7 log ${x.log ? esc(x.log.file) + " (" + fmtD(x.log.date) + ")" : "– none found"}</span>
+      <label class="small" style="margin-left:12px;cursor:pointer"><input type="checkbox" id="wdall" ${all ? "checked" : ""}> show the up-to-date ones too</label></summary>
+    <div class="small muted" style="padding:0 12px 6px">${x.rules.map(r => `<b>${esc(r.label)}</b>: ${esc(r.what)}`).join(" · ")}. Cancelled / disapproved WeCare requests do not count. Only the clinic's active patients.</div>
+    <div style="overflow:auto;max-height:420px"><table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">N7 exclusion (active)</th><th class="l">What to do</th><th class="l">Last on WeCare</th><th class="l">Next due</th><th class="l">WeCare</th><th class="l">Echo (last → next)</th><th class="l">Echo</th><th class="l">Physician</th></tr></thead><tbody>
+    ${items.map(i => `<tr class="click" data-wp="${i.pid}"><td><b>${esc(i.name)}</b><div class="small muted">${i.pid} · ${esc(i.shift)}</div></td>
+      <td class="small"><b>${esc(i.n7_code || "")}</b> ${esc(i.label)}<div class="muted">since ${fmtD(i.n7_from)}${i.n7_src !== "N7 log" ? " · " + esc(i.n7_src) : ""}</div></td>
+      <td class="small" style="white-space:normal;max-width:320px">${esc(i.what)}</td>
+      <td class="small">${i.last ? fmtD(i.last) + (i.wecare_id ? ` <span class="muted">#${i.wecare_id}</span>` : "") : '<span class="muted">none</span>'}</td>
+      <td class="small">${i.next ? fmtD(i.next) : ""}</td><td>${pill(i.status)}</td>
+      <td class="small">${i.echo_status ? (i.echo_last ? fmtD(i.echo_last) + " → " + fmtD(i.echo_next) + `<div class="muted">${esc(i.echo_src || "")}</div>` : '<span class="muted">no echo found</span>') : ""}</td>
+      <td>${i.echo_status ? pill(i.echo_status) : ""}</td><td class="small">${esc(i.doc)}</td></tr>`).join("") || `<tr><td colspan="9" class="muted">Every active exclusion is up to date on WeCare.</td></tr>`}</tbody></table></div></details>`;
+}
 function drawWecare(msg){
   const w = S.wc, when = x => x ? new Date(x*1000).toLocaleString() : "never";
   if((w.has_login || S.viewer) && !S.wcl && !S.wclLoading){ S.wclLoading = true;  // the view-only copy has no login but has the data
@@ -1744,7 +1778,9 @@ function drawWecare(msg){
         <td class="wrap"><b>${esc(wcTitle(r).text)}</b><div class="small muted">WeCare: ${esc(r.subject||"")}</div></td>
         <td class="small">${esc(r.requester||"")}</td><td>${r.files ? "📎" : ""}</td></tr>`).join("")}
       </tbody></table>${rows.length > 800 ? `<div class="b small muted">Showing the newest 800 - narrow the filters or search.</div>` : ""}</div>`;
+  const due = wcDueCard();
   $("#main").innerHTML = `<div class="census"><div class="bar"><h2>WeCare</h2><span class="muted">${S.viewer ? "all WeCare requests · click a row to open the patient's WeCare tab · view-only copy" : "all requests visible to your account · click a row to open the patient's WeCare tab · read-only · refreshed every 30 min"}</span> ${S.viewer ? "" : pill}</div>
+    ${due}
     ${list}
     <details class="card wclogin" style="flex:none;max-width:640px;margin-top:10px" ${!w.has_login || S.wcEdit || w.error ? "open" : ""}><summary class="b" style="cursor:pointer"><b>WeCare login</b> ${pill}</summary><div class="b">
       ${w.has_login ? `<div>A login is saved on this PC (encrypted with your Windows account). Last successful sign-in: <b>${when(w.last_ok)}</b>${w.requests ? ` · ${w.requests} requests visible to this account` : ""}</div>
@@ -1761,6 +1797,7 @@ function drawWecare(msg){
       ${w.error ? `<div class="small" style="margin-top:8px;color:var(--hi)">${esc(w.error)}</div>` : ""}
       ${msg ? `<div class="small" style="margin-top:8px">${esc(msg)}</div>` : ""}</div></details></div>`;
   const setF = (k, v) => { WF[k] = v; drawWecare(); };
+  const wda = $("#wdall"); if(wda){ wda.onclick = e => e.stopPropagation(); wda.onchange = () => { S.wdueAll = wda.checked; drawWecare(); }; }
   if($("#wcst")){ $("#wcst").onchange = e => setF("status", e.target.value); $("#wcty").onchange = e => setF("type", e.target.value);
     $("#wcex").onchange = e => setF("excl", e.target.checked); $("#wcmine").onchange = e => setF("mine", e.target.checked);
     $("#wcq").oninput = e => { WF.q = e.target.value; clearTimeout(S.wcqT); S.wcqT = setTimeout(() => { drawWecare(); const i = $("#wcq"); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); }; }
@@ -1910,7 +1947,8 @@ function drawClinicHdf(d){
     <td class="num ${r.avg_uf_rate>13?'H':''}">${n1(r.avg_uf_rate)??''}</td><td class="num ${r.avg_idwg>4?'H':''}">${n1(r.avg_idwg)??''}</td>
     <td class="num">${n1(r.avg_hours)??''}</td><td class="num">${n1(r.avg_sub)??''}</td><td class="num">${n1(r.avg_uf_vol)??''}</td><td class="small">${esc(r.cause||'')}</td></tr>`).join("");
   const mm = d.mismatch.map(r => `<tr class="click" data-p="${r.pid||''}"><td><b>${esc(r.patient)}</b></td><td>${esc(r.db)}</td><td>${esc(r.predominant)}</td><td class="num">${r.hdf}</td><td class="num">${r.hd}</td><td class="small">${esc(r.detail)}</td></tr>`).join("");
-  $("#main").innerHTML = `<div class="clinicwrap census">
+  // the page scrolls as a whole: both the HDF per-patient table and the composite keep their own height (owner, 2026-12-03)
+  $("#main").innerHTML = `<div class="clinicwrap census" style="overflow-y:auto">
     <div class="bar"><h2>HDF quality <span class="muted small">${monthName(d.month)} · ${h.patients} active patients (Swidi DB)</span></h2>${monthPick("hdf", d)}<button class="btn" onclick="window.print()">Print</button>
       <span class="small muted">Owner view — not published to other clinics unless you switch it on for their PC.</span></div>
     <div class="antiles" style="margin:4px 0 12px">
@@ -1925,11 +1963,11 @@ function drawClinicHdf(d){
     ${d.mismatch.length?`<div class="card" style="margin-bottom:12px;border-left:4px solid var(--hi)"><h3>Modality discrepancies <span class="muted">Swidi DB vs treatment log · ${d.mismatch.length}</span></h3>
       <div class="scroll"><table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>DB says</th><th>Log shows</th><th>HDF</th><th>HD</th><th class="l">Detail</th></tr></thead><tbody>${mm}</tbody></table></div></div>`
       :`<div class="card" style="margin-bottom:12px"><div class="b"><span class="pill ok">No modality discrepancies</span> Every registered patient's DB modality matches their treatment log.</div></div>`}
-    ${fluidCard(d)}
-    <div class="card scroll" style="flex:1"><h3>Per patient <span class="muted">click any heading to sort · click a row to open the chart</span></h3>
+    <div class="card scroll" style="flex:none;max-height:600px;min-height:260px;margin-bottom:12px"><h3>HDF per patient <span class="muted">HDF / HDF-OL sessions · click any heading to sort · click a row to open the chart</span></h3>
       <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th>Total sessions (all mod)</th><th>HDF sessions</th><th>Avg conv. vol (L)</th><th>Min (L)</th><th>Max (L)</th>
         <th>% ≥23 L</th><th>% ≥27 L</th><th>% &lt;23 L</th><th>&lt;23 L</th><th>23–25 L</th><th>25–27 L</th><th>≥27 L</th>
-        <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead><tbody>${pr}</tbody></table></div></div>`;
+        <th>UF rate &gt;13</th><th>HDF &lt;240 min</th><th>Avg UF rate (mL/kg/hr)</th><th>Avg IDWG %</th><th>Avg hrs (HDF)</th><th>Avg sub. vol (L)</th><th>Avg UF vol (L)</th><th class="l">Probable cause — volume below target</th></tr></thead><tbody>${pr}</tbody></table></div>
+    ${fluidCard(d)}</div>`;
 }
 // BP / MAP pivot (owner, 2026-12-03): one row per patient, one column per session date, post-MAP in each cell,
 // red when above 105 - the layout of the doctor's MAP_allmonth sheet. ⤓ Excel keeps the red cells.
@@ -2424,7 +2462,7 @@ function render(quiet){
   const p2 = $("#pane") || $("#main .scroll");
   if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
 }
-api("/api/session", {method:"POST"}).finally(() => { poll(); setInterval(poll, 15000); if(urlPid) openChart(urlPid); });
+api("/api/session", {method:"POST"}).finally(() => { poll(); setInterval(poll, 15000); if(urlPid){ if(embedKpi){ document.body.classList.add("embed"); S.sub[urlPid] = "kpi"; } openChart(urlPid); } });
 </script>
 </body>
 </html>
