@@ -4,8 +4,7 @@ log' needs its WeCare documentation, renewed on its own schedule. Rules below in
   N7 exclusion (active)                    WeCare request that documents it                      renew
   DVEXCLUSION_004 BMD non-compliance       MOH Referral 'Dvexclusion_004' (family meeting)        every 12 months
   DVEXCLUSION_003 parathyroidectomy planned MOH Referral 'Dvexclusion_003'                         every 12 months
-  VAC054 patient refusal                   VAC exclusion 'VAC-EX 054 Patient Refusal'             yearly, in January
-                                                                                                  (or December before)
+  VAC054 patient refusal                   VAC exclusion 'VAC-EX 054 Patient Refusal'             every 12 months
   VAC053 access failure / surgically unfit VAC exclusion 'VAC-EX053 surgically Unfit'             every 12 months
   VAC055 medically unfit                   VAC exclusion 'VAC-EX 055 Medically Unfit'             every 12 months
                                            + cardiac echo (patient folder or WeCare VS067)        every 6 months
@@ -28,8 +27,8 @@ RULES = [
      "what": "Renew the planned parathyroidectomy on WeCare (MOH Referral, Dvexclusion_003)",
      "wecare": ("MOH Referral", r"dvexclusion_?0*3(?!\d)"), "months": 12},
     {"key": "vac_refusal", "n7": r"vac\s*-?\s*(ex)?\s*0*54", "label": "VAC patient refusal (VAC054)",
-     "what": "Renew the patient refusal on WeCare (VAC exclusion, 054) – once a year in January (or December before)",
-     "wecare": ("VAC exclusion", r"0*54\b|refus"), "january": True},
+     "what": "Renew the patient refusal on WeCare (VAC exclusion, 054)",
+     "wecare": ("VAC exclusion", r"0*54\b|refus"), "months": 12},  # owner 2026-12-05: 12 months like the others (was: each January)
     {"key": "vac_surgical", "n7": r"vac\s*-?\s*(ex)?\s*0*53", "label": "VAC access failure / surgically unfit (VAC053)",
      "what": "Renew surgically unfit / multiple access failure on WeCare (VAC exclusion, 053)",
      "wecare": ("VAC exclusion", r"0*53\b|surgical"), "months": 12},
