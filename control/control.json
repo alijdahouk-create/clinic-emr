@@ -1,8 +1,17 @@
 {
  "product": "Clinic EMR",
- "issued": "2026-11-29T12:29:59",
+ "issued": "2026-12-06T10:47:34",
  "all_off": false,
  "off": [],
  "on": [],
- "message": "EMR is not active on this PC."
+ "message": "EMR is not active on this PC.",
+ "alborg": {},
+ "analytics": [],
+ "kpi": [],
+ "approved": [
+  "31f375076b2df2c0",
+  "3cef8f66a7c21782",
+  "79731d16e6cd4ee9",
+  "eba301a251707d14"
+ ]
 }
