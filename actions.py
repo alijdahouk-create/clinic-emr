@@ -27,7 +27,6 @@ REVIEW = {
     "pth_high": 600,         # iPTH > 600 pg/ml       -> vitamin D / cinacalcet review
     "alb_low": 3.5,          # albumin <= 3.5 g/dl    -> nutrition review
     "ktv_low": 1.4,          # Kt/V < 1.4 (MOH)       -> dialysis prescription review
-    "max_age_days": 62,      # only results from the last 2 months (iPTH: 100 days) trigger a prompt
 }
 # ESA names as they appear in the N7 HD / home medication extracts (Recormon, Binocrit, Eprex...)
 ESA_RE = re.compile(r"epoetin|darbepoetin|recormon|eprex|aranesp|mircera|binocrit|retacrit|methoxy ?polyethylene", re.I)
@@ -463,14 +462,9 @@ def review_prompts(pid, latest, esa_snaps, months3, pops, today):
     out = []
 
     def val(test):
+        # owner (2026-12-07): only the selected month's own results - December view = December labs, November = November
         x = latest(pid, test)
-        if not x:
-            return None
-        try:
-            age = (today - dt.date.fromisoformat(str(x[1])[:10])).days
-        except ValueError:
-            age = 0
-        return x if age <= (100 if test == "PTH" else R["max_age_days"]) else None
+        return x if x and x[2] == months3[0] else None
     ts, fe = val("Transferrin Saturation"), val("Ferritin")
     if (ts and ts[0] < R["tsat_low"]) or (fe and fe[0] < R["ferritin_low"]):
         out.append({"area": "Iron", "title": "Iron review",
