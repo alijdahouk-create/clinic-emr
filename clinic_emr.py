@@ -302,6 +302,12 @@ class Handler(BaseHTTPRequestHandler):
             st["settings"] = E.load_settings()
             st["viewer"] = VIEWER
             st["blocked"] = BLOCKED
+            if BLOCKED:  # waiting for the author's first-use approval: what the request screen shows
+                import checkin, control, socket
+                if control.pending():
+                    st["pending"] = {"install_id": E.install_id()[:12], "host": socket.gethostname(),
+                                     "clinic_name": E.load_settings().get("clinic_name") or "",
+                                     "sent": checkin.state.get("sent"), "result": checkin.state.get("result") or ""}
             import license
             st["alborg_allowed"] = alborg_authorized()
             st["setup_needed"] = (not VIEWER) and not E.load_settings().get("setup_done")
@@ -555,6 +561,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {"error": "forbidden"})
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
+        if BLOCKED and u.path == "/api/request":  # not approved yet: name this PC and send the request now
+            import checkin, control
+            if not control.pending():
+                return self.send(423, {"error": BLOCKED, "blocked": BLOCKED})
+            name = str(body.get("clinic_name") or "").strip()[:80]
+            if name:
+                E.save_settings(clinic_name=name)
+            ok = checkin.send_once()
+            return self.send(200, {"ok": ok, "result": checkin.state.get("result"), "sent": checkin.state.get("sent")})
         if BLOCKED and u.path != "/api/update":
             return self.send(423, {"error": BLOCKED, "blocked": BLOCKED})
         if VIEWER and u.path not in ("/api/session", "/api/rxcheck"):

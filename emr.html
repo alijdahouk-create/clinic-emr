@@ -304,7 +304,8 @@ async function poll(){
     const dot = $("#scan .dot");
     dot.className = "dot" + (/reading|listing/.test(st.phase) ? " busy" : /error|not reach/.test(st.phase) ? " bad" : "");
     S.alborgOk = !!st.alborg_allowed;
-    if(st.blocked){ if(S.blocked !== st.blocked) showBlocked(st.blocked); return; }  // switched off by the author
+    if(st.blocked){ const pj = JSON.stringify(st.pending || null);  // switched off / waiting for approval
+      if(S.blocked !== st.blocked || S.pendJ !== pj){ S.pendJ = pj; showBlocked(st.blocked, st.pending || null); } return; }
     if(S.blocked){ location.reload(); return; }  // switched on again
     const cn = ((st.settings || {}).clinic_name || "").replace(/^davita\s+/i, "").replace(/\s+dialysis\s+clinic$/i, "");
     if($("#clinicname").textContent !== (cn ? "· " + cn : "")) $("#clinicname").textContent = cn ? "· " + cn : "";
@@ -1885,8 +1886,27 @@ function drawAlborg(msg){
 
 /* ---------- render ---------- */
 let scrollMemo = {};
-function showBlocked(msg){  // switched off by the author (kill switch): only his message, nothing else
+function showBlocked(msg, pend){  // switched off by the author (kill switch), or a new PC not switched on yet
   S.blocked = msg || "Clinic EMR has been switched off by its author.";
+  if(pend === undefined) pend = S.pend || (/being prepared/.test(S.blocked) ? {} : null); else S.pend = pend;  // render() / a refused call: keep the screen
+  if(pend){  // first start on a new PC: a plain "setting up" screen until the copy is switched on
+    if($("#reqname") && document.activeElement === $("#reqname")) return;  // don't redraw while a name is typed
+    $("#main").innerHTML = `<div class="empty" style="max-width:640px;margin:70px auto;text-align:center">
+      <h2>Setting up Clinic EMR</h2>
+      <p style="font-size:15px">Clinic EMR is being prepared for this PC. This can take some time. You can leave this window open or close it - the EMR opens by itself when it is ready.</p>
+      <p style="margin:18px 0 6px">Clinic name:</p>
+      <p><input id="reqname" value="${esc(pend.clinic_name || "")}" style="width:280px;padding:6px 8px" placeholder="e.g. DaVita Al Kharj">
+        <button id="reqsend" class="btn">Save</button></p>
+      <p class="small muted" id="reqstat">${pend.sent || !pend.result || pend.result === "ok" ? "Preparing…" : "Waiting for an internet connection…"}</p></div>`;
+    $("#reqsend").onclick = async () => {
+      $("#reqstat").textContent = "Saving…";
+      try{ const r = await fetch("/api/request", {method:"POST", cache:"no-store", headers:{...H, "Content-Type":"application/json"},
+             body: JSON.stringify({clinic_name: $("#reqname").value})}).then(x => x.json());
+        $("#reqstat").textContent = r.ok ? "Saved. Preparing…" : "Saved. Waiting for an internet connection…";
+      }catch(e){ $("#reqstat").textContent = "Waiting for an internet connection…"; }
+    };
+    return;
+  }
   $("#main").innerHTML = `<div class="empty" style="max-width:640px;margin:80px auto;text-align:center"><h2>Clinic EMR is switched off</h2><p style="font-size:15px">${esc(S.blocked)}</p><p class="small muted">Contact the author, Ali Dahouk. No data was deleted.</p></div>`;
 }
 /* ---------- clinic-wide HDF / BP (owner only; gated server-side) ---------- */

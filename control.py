@@ -9,6 +9,11 @@ A copy that is switched off stops reading the shared folder, WeCare and Al Borg 
 this PC". A later signed notice switches it on again. Nothing is deleted: the data and settings stay on the PC.
 The last notice is kept on the PC, so the state holds without internet. A developer copy (no RELEASE.json) is never
 switched off. Updates keep running while a copy is off.
+
+First use needs the author's approval: a NEW copy stays on "Waiting for approval" (it has already sent its request -
+the check-in) until the author approves its install ID in the Control panel (notice "approved" list). Once approved,
+the PC keeps that approval in approved.json, so it is asked only once. Copies that already held a notice from before
+the "approved" list existed count as approved (they were in use before this rule).
 """
 import base64, json, os, threading, time
 
@@ -18,7 +23,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 URL = "https://github.com/alijdahouk-create/clinic-emr/raw/main/control/"
 STATE_FILE = os.path.join(E.DATA_DIR, "control_state.json")
 OFF_MESSAGE = "EMR is not active on this PC."
+PENDING_MESSAGE = "Clinic EMR is being prepared for this PC."
+APPROVED_FILE = os.path.join(E.DATA_DIR, "approved.json")
 EVERY_MIN = 60
+PENDING_EVERY_MIN = 5  # a copy waiting for approval looks for it more often
 state = {"checked": None, "result": ""}
 
 
@@ -46,10 +54,38 @@ def installed():
     return os.path.isfile(os.path.join(HERE, "RELEASE.json"))
 
 
+def approved():
+    """True once the author approved this copy for use (asked only the first time)."""
+    if not installed():
+        return True
+    mine = E.install_id()
+    try:
+        with open(APPROVED_FILE, encoding="utf-8") as f:
+            if json.load(f).get("install_id") == mine:
+                return True
+    except (OSError, ValueError):
+        pass
+    n = _saved().get("notice") or {}
+    ok = (mine in set(n.get("approved") or [])) if "approved" in n else bool(n)  # old notice = in use before the rule
+    if ok:
+        try:
+            with open(APPROVED_FILE, "w", encoding="utf-8") as f:
+                json.dump({"install_id": mine, "approved": n.get("issued") or "", "saved": time.strftime("%Y-%m-%d %H:%M")}, f)
+        except OSError:
+            pass
+    return ok
+
+
+def pending():
+    return not approved()
+
+
 def blocked():
-    """The message to show when this copy is switched off, else '' (on)."""
+    """The message to show when this copy is switched off or not yet approved, else '' (on)."""
     if not installed():
         return ""
+    if not approved():
+        return PENDING_MESSAGE
     n = _saved().get("notice") or {}
     mine = E.install_id()
     off = bool(n.get("all_off")) or mine in set(n.get("off") or [])
@@ -121,7 +157,7 @@ def check():
         import shutil
         shutil.rmtree(os.path.join(E.DATA_DIR, "alborg_addon"), ignore_errors=True)
     changed = bool(before) != bool(after) or bool(before_ab) != bool(after_ab) or before_an != after_an
-    state["result"] = ("switched OFF by the author" if after else
+    state["result"] = ("setting up" if after == PENDING_MESSAGE else "switched OFF by the author" if after else
                        ("Al Borg switched " + ("on" if after_ab else "off") if bool(before_ab) != bool(after_ab) else "on"))
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "control:", state["result"], flush=True)
     return changed
@@ -130,7 +166,7 @@ def check():
 def loop(restart):
     """Hourly; restarts the service when this copy is switched off or on."""
     while True:
-        time.sleep(EVERY_MIN * 60)
+        time.sleep((PENDING_EVERY_MIN if pending() else EVERY_MIN) * 60)
         try:
             if check():
                 restart()

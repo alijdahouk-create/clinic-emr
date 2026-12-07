@@ -70,10 +70,13 @@ def send_once():
 
 
 def loop():
-    time.sleep(FIRST_MIN * 60)
+    """Every 6 h. A copy waiting for the author's approval sends its request at once and every 10 min until approved."""
+    import control
+    if not control.pending():
+        time.sleep(FIRST_MIN * 60)
     while True:
         try:
             send_once()
         except Exception:
             pass
-        time.sleep(EVERY_HOURS * 3600)
+        time.sleep(600 if control.pending() else EVERY_HOURS * 3600)
