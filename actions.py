@@ -11,6 +11,7 @@ and KPI results exactly as calculated there, and never recalculates a KPI differ
 """
 import datetime as dt
 import json
+import os
 import re
 
 import emr_core as E
@@ -83,6 +84,39 @@ def _expected_lab_week(con, month):
     first = dt.date(y, m, 1)
     mon = first + dt.timedelta(days=(7 - first.weekday()) % 7) + dt.timedelta(days=7 * n)
     return mon, mon + dt.timedelta(days=6)
+
+
+# Test names as written in the urgent-lab trackers ('Test to do') -> the KPI's test (first word, lower case)
+REQ_TEST = {"bun": "Kt/V", "ktv": "Kt/V", "kt": "Kt/V",  # a Kt/V repeat is ordered as 'BUN (Pre and Post HD)'
+            "hb": "Hemoglobin", "cbc": "Hemoglobin", "hemoglobin": "Hemoglobin", "haemoglobin": "Hemoglobin",
+            "phosphorus": "Phosphorus", "phosphorous": "Phosphorus", "po4": "Phosphorus", "phos": "Phosphorus",
+            "potasium": "Potassium", "potassium": "Potassium", "k": "Potassium", "ferritin": "Ferritin",
+            "albumin": "Albumin", "alb": "Albumin", "pth": "PTH", "ipth": "PTH", "parathyroid": "PTH",
+            "ca": "Calcium", "calcium": "Calcium", "tsat": "Transferrin Saturation", "transferrin": "Transferrin Saturation"}
+
+
+def requested_repeats(con, start, end):
+    """Repeats asked for in the urgent-lab trackers (owner, 2026-12-09): {(pid, test): sorted due dates} for tests due
+    in [start, end]. Read from what the scanner already stored (kind 'lab_request': 'Test to do' + 'Date To do the
+    Test'), only from files under the 'urgent_labs_dir' folder (Files & folders panel) - every tracker when not set.
+    Nothing here is a lab result; trackers are never a lab source."""
+    import re
+    folder = os.path.normcase(os.path.normpath(E.load_settings().get("urgent_labs_dir") or ""))
+    out = {}
+    for pid, d, data, path in con.execute(
+            "SELECT r.pid, r.date, r.data, f.path FROM records r INDEXED BY ix_rec_kind JOIN files f ON f.id = r.file_id "
+            "WHERE r.kind='lab_request' AND r.date >= ? AND r.date <= ?", (_iso(start), _iso(end))):
+        if folder and not os.path.normcase(path or "").startswith(folder + os.sep):
+            continue
+        try:
+            x = json.loads(data)
+        except (TypeError, ValueError):
+            continue
+        key = (re.split(r"[^a-z0-9]", str(x.get("test") or "").strip().lower()) or [""])[0]
+        test = REQ_TEST.get(key)
+        if test:
+            out.setdefault((pid, test), set()).add(str(d)[:10])
+    return {k: sorted(v) for k, v in out.items()}
 
 
 def _master(con):
@@ -207,6 +241,15 @@ def build(con, month, get, today=None):
         return None
 
     # ---- 1 + 4: who moves the needle, month-end forecast ------------------------------------------------------
+    try:
+        reqs = requested_repeats(con, start, end)
+    except Exception:
+        reqs = {}
+
+    def asked(p, k, deadline):
+        """Due dates of repeats requested for this KPI's test (corrected Ca: a Ca or an albumin repeat) up to the deadline."""
+        tests = ("Calcium", "Albumin") if str(k.get("test") or "").startswith("Calcium") else (k.get("test"),)
+        return sorted({d for t in tests for d in reqs.get((p, t), ()) if d <= _iso(deadline)})
     needle, forecast = [], []
     for k in kpis:
         if k.get("hidden") or k.get("off_month") or k["kind"] not in LAB_KINDS or k.get("target") is None:
@@ -230,14 +273,15 @@ def build(con, month, get, today=None):
                 if isinstance(v, (int, float)):
                     dist = round((lo - v) if lo is not None and v < lo else (v - hi) if hi is not None and v > hi else 0, 2)
                 rows.append({**info(p), "v": v, "state": r["state"], "gap": gap, "dist": dist, "possible": possible,
-                             "next": _iso(nxt) if possible or nxt else None, "deadline": _iso(deadline)})
+                             "next": _iso(nxt) if possible or nxt else None, "deadline": _iso(deadline),
+                             "requested": asked(p, k, deadline)})
         rows.sort(key=lambda x: (x["gap"] is None, x["gap"] if x["gap"] is not None else 9, not x["possible"],
                                  str(x["name"]).lower()))
         pending = sum(1 for x in rows if x["possible"])
         best = (e["in"] + pending) / e["n"] if e["n"] else None
         fc = {"id": k["id"], "std": k["std"], "name": k["name"], "kind": k["kind"], "target": k["target"],
               "n": e["n"], "in": e["in"], "pct": e["pct"], "met": e["met"], "needed": e["needed"],
-              "pending": pending, "best": best, "reach": None if best is None else best >= k["target"],
+              "pending": pending, "requested": sum(1 for x in rows if x["requested"]), "best": best, "reach": None if best is None else best >= k["target"],
               "deadline": _iso(deadline), "closed": today > deadline, "wait": wait(k),
               "official": bool(k.get("official"))}
         forecast.append(fc)

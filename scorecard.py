@@ -286,6 +286,10 @@ def compute(con, month):
                 if not pop[p].get("draw") or d[:10] < pop[p]["draw"]:
                     pop[p]["draw"] = d[:10]
             rank = (d, x["row"][5], x["row"][6])  # post repeat: latest result wins; same day -> newest workbook
+            first = pop[p].setdefault("first", {})  # the month's original value (Excel extract)
+            if d[:7] == month and (test not in first or d[:10] < first[test][0][0][:10]
+                                   or (d[:10] == first[test][0][0][:10] and rank > first[test][0])):
+                first[test] = (rank, x["v"])
             for key, ok in (("vals", True), ("vals_dv", d[:10] <= w[1])):
                 if ok and (test not in best[key] or rank > best[key][test][0]):
                     best[key][test] = (rank, x["v"], d)
@@ -471,6 +475,53 @@ def compute(con, month):
     for p, (_, cls, txt) in acc.items():
         pop[p]["access"], pop[p]["access_txt"] = cls, txt
 
+    # dialysed in another clinic (owner, 2026-12-10): everyone with lab-week labs counts, until the treatment log of
+    # the lab day is in (sessions for a good share of the patients that day). Then a patient with no session here at
+    # all in the lab week (or the day before the labs: a result can be dated the day it was reported) is left out.
+    away = set()
+    if lw and lw_pids:
+        days = {p: {str(s["date"])[:10] for s in pop[p]["sessions"]} for p in lw_pids}
+        on_day = {}
+        for ds in days.values():
+            for d in ds:
+                on_day[d] = on_day.get(d, 0) + 1
+        week_lo, week_hi = lw[0].isoformat(), lw[1].isoformat()
+        for p in lw_pids:
+            draw = pop[p].get("draw")
+            if draw and on_day.get(draw, 0) >= 0.25 * len(lw_pids):  # about half the patients dialyse on any day
+                before = (dt.date.fromisoformat(draw) - dt.timedelta(days=1)).isoformat()
+                # any session here during the lab week (e.g. came back after labs done elsewhere) -> counted
+                if not any(week_lo <= d <= week_hi for d in days[p]) and before not in days[p]:
+                    away.add(p)
+        lw_pids -= away
+
+    # a repeated pre / post BUN is a Kt/V repeat (owner, 2026-12-10): the later result replaces the earlier one
+    # (MOH to month end, DaVita to the lab-week Sunday), like every other repeat
+    if lw:
+        for p in lw_pids:
+            P = pop[p]
+            got = _bun_ktv(con, P, lw[0].isoformat(), e_iso)
+            if not got or got[0][0] > lw[1].isoformat():
+                continue
+            first = P.setdefault("first", {})
+            if "Kt/V" not in first:
+                first["Kt/V"] = ((got[0][0], "", 0), got[0][1])
+            for d, v in got[1:]:
+                for key, ok in (("vals", True), ("vals_dv", d <= lw[1].isoformat())):
+                    if ok and d > str((P[key].get("Kt/V") or (None, ""))[1])[:10]:
+                        P[key]["Kt/V"] = (v, d)
+    # no reported Kt/V: Daugirdas from the lab-week pre / post BUN and that day's session (owner, 2026-12-10)
+    if lw:
+        week = (lw[0].isoformat(), lw[1].isoformat())
+        for p in lw_pids:
+            P = pop[p]
+            if "Kt/V" not in P["vals"]:
+                v = _lab_week_ktv(con, P, week)
+                if v is not None:
+                    d = P["first"]["Kt/V"][0][0]
+                    P["vals"]["Kt/V"] = (v, d)
+                    P["vals_dv"].setdefault("Kt/V", (v, d))
+
     # --- each KPI ---
     def eligible(P, rule, sc=False):
         if P["days"] <= rule["days"]:
@@ -483,6 +534,8 @@ def compute(con, month):
             return P["pid"] in lw_pids
         return True
 
+    import actions  # (it imports this module, so not at the top)
+    asked = actions.requested_repeats(con, lw[0] if lw else start, end)  # the urgent-lab tracker's requests
     out = []
     pth_month = start.month in (3, 6, 9, 12)  # iPTH is a quarterly KPI: reported in Mar, Jun, Sep and Dec only
     for rule in RULES:
@@ -491,6 +544,17 @@ def compute(con, month):
             out.append({**rule, "emr": empty, "sc": empty, "off_month": True})
             continue
         res = {"emr": _calc(rule, [P for P in pop.values() if eligible(P, rule)], False)}
+        if rule["kind"] == "lab":  # how many of its patients have a repeat result back, and how many are now in
+            src, done, now_in = "vals" if rule["std"] == "MOH" else "vals_dv", 0, 0
+            for r in res["emr"]["rows"]:
+                P = pop[r["pid"]]
+                first, final = (P.get("first") or {}).get(rule["test"]), P[src].get(rule["test"])
+                if first and final and str(final[1])[:10] > str(first[0][0])[:10]:
+                    done += 1
+                    now_in += r["state"] == "in"
+            res["emr"]["repeats"], res["emr"]["repeats_in"] = done, now_in
+            tests = ("Calcium", "Albumin") if rule["test"] == "Calcium (Corrected)" else (rule["test"],)
+            res["emr"]["requested"] = sum(1 for r in res["emr"]["rows"] if any((r["pid"], t) in asked for t in tests))
         if rule["kind"] == "lab":
             res["sc"] = _calc(rule, [P for P in pop.values() if eligible(P, rule, True)], True)
         out.append({**{k: v for k, v in rule.items()}, **res})
@@ -525,9 +589,101 @@ def compute(con, month):
             "over90_lw": sum(1 for P in pop.values() if P["days"] > 90 and P["pid"] in lw_pids),
             "over180_lw": sum(1 for P in pop.values() if P["days"] > 180 and P["pid"] in lw_pids),
             "in_lab_week": len(lw_pids), "has_scorecard": any(P["sc"] for P in pop.values()),
-            "not_in_lab_week": sorted(({"pid": P["pid"], "name": P["name"], "days": P["days"]}
+            "not_in_lab_week": sorted(({"pid": P["pid"], "days": P["days"],
+                                        "name": f'{P["name"]} (dialysed elsewhere)' if P["pid"] in away else P["name"]}
                                        for P in pop.values() if P["days"] > 90 and P["pid"] not in lw_pids),
                                       key=lambda x: str(x["name"]).lower())}
+
+
+SHEET_COLS = [("Hb", "Hemoglobin"), ("TSAT", "Transferrin Saturation"), ("Ferritin", "Ferritin"), ("Kt/V", "Kt/V"),
+              ("Corr. Ca", "Calcium (Corrected)"), ("PO4", "Phosphorus"), ("PTH", "PTH"), ("Albumin", "Albumin"),
+              ("K", "Potassium")]
+
+
+def _bun_ktv(con, P, lo, hi):
+    """[(date, Kt/V)] for every pre + post BUN draw from lo to hi, each with that day's own dialysis session
+    (Daugirdas). The same two values saved again under a later date are a copy, not a repeat."""
+    bun = {}
+    for test, d, data in con.execute("SELECT k, date, data FROM records WHERE pid=? AND kind='lab' AND k IN "
+                                     "('BUN','BUN (post)') AND date >= ? AND date <= ?", (P["pid"], lo, hi + "~")):
+        bun.setdefault(d[:10], {})[test] = json.loads(data).get("v")
+    out, seen = [], set()
+    for d in sorted(bun):
+        pair = (bun[d].get("BUN"), bun[d].get("BUN (post)"))
+        s = next((s for s in P.get("sessions") or [] if str(s["date"])[:10] == d), None)
+        if pair in seen or not s:
+            continue
+        v = E.ktv_daugirdas(pair[0], pair[1], s.get("time"), s.get("uf"), s.get("post_wt"))
+        if v is not None:
+            seen.add(pair)
+            out.append((d, v))
+    return out
+
+
+def _lab_week_ktv(con, P, lw):
+    """The lab-week draw's Kt/V."""
+    got = _bun_ktv(con, P, lw[0], lw[1])
+    return got[0][1] if got else None
+
+
+def export_xlsx(con, res, path):
+    """Labs only: one row per patient, each lab's first value of the month with its repeat beside it,
+    coloured by the KPI rule (MOH first): green in target, red out, yellow excluded."""
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+    last, lw = LAST[res["month"]], res.get("lab_week")
+    rules = sorted((r for r in RULES if r["kind"] == "lab"), key=lambda r: r["std"] != "MOH")
+    look = {"in": ("C6EFCE", "006100"), "out": ("FFC7CE", "9C0006"), "excluded": ("FFEB9C", "9C5700")}
+    pts = sorted((P for P in last["pop"].values() if P["days"] > 90 and P["pid"] in last["lw_pids"]),
+                 key=lambda P: str(P["name"]).lower())
+    table = []
+    for P in pts:
+        cells = {}
+        for _, test in SHEET_COLS:
+            final = P["vals"].get(test)
+            first = (P.get("first") or {}).get(test)
+            a, b = (first[1], None) if first else ((final or (None,))[0], None)
+            if first and final and str(final[1])[:10] > str(first[0][0])[:10]:
+                b = final[0]
+            if test == "Kt/V" and a is None and lw:
+                a = _lab_week_ktv(con, P, lw)
+            cells[test] = (a, b)
+        table.append((P, cells))
+    cols = []  # (heading, test, 0 = first value / 1 = repeat)
+    for head, test in SHEET_COLS:
+        cols.append((head, test, 0))
+        if any(c[test][1] is not None for _, c in table):
+            cols.append((head + " rep", test, 1))
+    edge = Side(style="thin", color="808080")
+    box = Border(left=edge, right=edge, top=edge, bottom=edge)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Labs " + res["month"]
+    ws.append(["Patient", "ID"] + [h for h, _, _ in cols])
+    for P, cells in table:
+        ws.append([P["name"], str(P["pid"])] + [cells[t][i] for _, t, i in cols])
+        for j, (_, test, i) in enumerate(cols, 3):
+            v = cells[test][i]
+            rule = next((r for r in rules if r["test"] == test and r["mode"] in (None, P["mode"])), None)
+            if rule and isinstance(v, (int, float)):
+                bg, fg = look[_state(rule, v, P["excl"])]
+                c = ws.cell(ws.max_row, j)
+                c.fill, c.font = PatternFill("solid", fgColor=bg), Font(color=fg)
+    for row in ws.iter_rows():
+        for c in row:
+            c.border = box
+            c.alignment = Alignment(horizontal="left" if c.column == 1 else "center")
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1F4E78")
+    for i, w in enumerate([34, 13] + [9] * len(cols), 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "C2"
+    ws.auto_filter.ref = ws.dimensions
+    ws.page_setup.orientation, ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = "landscape", 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = "1:1"
+    wb.save(path)
 
 
 def _calc(rule, pts, sc):

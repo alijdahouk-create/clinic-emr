@@ -62,6 +62,8 @@ table.kpitable th.kcur{box-shadow:inset 0 -3px 0 #ffd54f}
 /* Clinic EMR Viewer (view-only copy for the other TMs): nothing that changes data */
 body.viewer #scannow,body.viewer #setupbtn,body.viewer .wclogin,body.viewer [data-t="alborg"],body.viewer .revbox,body.viewer .acts [data-s="review"],
 body.viewer [data-rxnew],body.viewer .story [data-goreview]{display:none!important}
+.xsel{background:#cfe3ff!important;box-shadow:inset 0 0 0 1px #1f7a9c}
+table td,table th{-webkit-user-select:text;user-select:text}
 .revbox{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;background:var(--panel2);border:1px solid var(--line)}
 .revbox.done{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
 /* embedded in My Patients: the flow sheet only (patient navigation is My Patients' own) */
@@ -209,6 +211,11 @@ svg.ch{width:100%;height:auto;display:block}
 .docs .viewer{flex:1;display:flex;flex-direction:column;min-width:0}
 .docs iframe,.docs img.v{flex:1;border:0;width:100%;background:#fff;border-radius:0 0 6px 6px}
 .docs img.v{object-fit:contain;background:var(--panel2)}
+#srcbox{position:fixed;inset:0;background:#0006;z-index:60;display:flex;align-items:center;justify-content:center}
+.srccard{background:var(--panel);color:var(--text);border-radius:8px;padding:18px 20px;width:min(1200px,96vw);max-height:90vh;overflow:auto;box-shadow:0 10px 40px #0005}
+table.srcs{border-collapse:collapse;width:100%}table.srcs th,table.srcs td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.srcpath{font-family:Consolas,monospace;font-size:12.5px;word-break:break-all;background:var(--panel2);border-radius:4px;padding:4px 6px}
+body.viewer #srcbtn{display:none}
 .btn{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:3px 10px;font-size:12px}
 .btn:hover{border-color:var(--accent);color:var(--accent)}
 .empty{padding:40px;text-align:center;color:var(--muted)}
@@ -228,6 +235,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:12px}
     <button class="tbtn" id="xlexport" title="Export the lists on this page to Excel (opens in Excel; saved in Documents\Clinic EMR exports)">⤓ Excel</button>
     <button class="tbtn" id="scannow" title="Look for new or changed files now">Scan now</button>
     <button class="tbtn" id="theme" title="Light / dark">◐</button>
+    <button class="tbtn" id="srcbtn" title="Files &amp; folders: every file / folder Clinic EMR uses - see where each is, change it, open it">📁</button>
     <button class="tbtn" id="setupbtn" title="Clinic setup: shared folder, patient list, labs, WeCare">⚙</button></div>
 </div>
 <div id="tabs"></div>
@@ -1616,6 +1624,51 @@ const HOOKS = {
 const SU_STEPS = ["Clinic", "Shared folder", "Patient list", "Labs", "WeCare", "Finish"];
 const SU_ROLES = [["id","Patient ID (required)"],["name","Name"],["status","Status (active / died / transferred…)"],["shift","Shift"],["physician","Physician"],["sex","Sex"],["modality","Modality (HD / HDF)"],["allergy","Allergy"],["diagnosis","Diagnosis"]];
 $("#setupbtn").onclick = () => { S.cur = "setup"; render(); };
+
+/* ---------- Files & folders: every outside file / folder the program uses (where it is, found or not, change, open) ---------- */
+$("#srcbtn").onclick = () => sourcesBox();
+async function sourcesBox(msg){
+  const old = $("#srcbox"); if(old) old.remove();
+  const d = document.createElement("div"); d.id = "srcbox";
+  document.body.appendChild(d);
+  const draw = async (note, bad) => {
+    let list = [];
+    try{ list = (await api("/api/sources")).sources; }catch(e){ note = String(e); bad = true; }
+    const missing = list.filter(x => x.kind !== "fixed" && x.path && !x.exists).length;
+    d.innerHTML = `<div class="srccard"><div style="display:flex;align-items:center"><h3 style="margin:0">📁 Files &amp; folders Clinic EMR uses</h3>
+        <button class="btn" id="src-close" style="margin-left:auto">Close</button></div>
+      <div class="small muted" style="margin:4px 0 10px">If something moved, click <b>Change…</b> and point to it, or <b>✎</b> to paste the new path. <b>Open</b> shows it in File Explorer. A path is checked (it must exist; a workbook must open) before it is saved. Clinic and column choices stay in the ⚙ setup.</div>
+      ${missing ? `<div style="color:var(--hi);font-weight:600;margin-bottom:8px">⚠ ${missing} path${missing>1?"s":""} not found</div>` : ""}
+      <table class="srcs"><thead><tr><th></th><th>What</th><th>Path</th><th>Last changed</th><th></th></tr></thead><tbody>
+      ${list.map((x, i) => `<tr data-i="${i}"><td style="font-size:18px">${x.path ? (x.exists ? "✅" : "❌") : (x.kind === "fixed" ? "" : "➖")}</td>
+        <td><b>${esc(x.label)}</b><div class="small muted">${esc(x.use)}</div></td>
+        <td><div class="srcpath">${esc(x.path || "– not set –")}</div>
+          <div class="srcedit" style="display:none;gap:6px;margin-top:4px"><input class="src-in" style="flex:1" placeholder="paste the full path"><button class="btn src-use">Use</button></div></td>
+        <td class="small">${!x.path ? "" : x.exists ? esc(x.modified) : `<span style="color:var(--hi);font-weight:600">not found</span>`}</td>
+        <td style="white-space:nowrap">${x.kind === "fixed" ? "" : `<button class="btn src-browse">Change…</button> <button class="btn src-paste" title="Type or paste a path">✎</button> `}<button class="btn src-open" ${x.path ? "" : "disabled"}>Open</button>
+          ${x.can_add ? ` <button class="btn src-add" title="Add another folder">＋ Add</button>` : ""}${x.can_remove ? ` <button class="btn src-rm" title="Remove this folder from the list">✕</button>` : ""}</td></tr>`).join("")}
+      </tbody></table>
+      <div id="src-msg" style="margin-top:10px;font-weight:600;color:${bad ? "var(--hi)" : "var(--ok)"}">${note ? esc(note) : ""}</div></div>`;
+    $("#src-close").onclick = () => d.remove();
+    d.querySelectorAll("tr[data-i]").forEach(tr => {
+      const x = list[+tr.dataset.i], key = {key: x.key, index: x.index};
+      const send = body => { $("#src-msg").textContent = "Working…"; $("#src-msg").style.color = "";
+        return api("/api/source", {method:"POST", body:JSON.stringify({...key, ...body})}).then(r => {
+          if(r.cancelled) return draw("");
+          draw(r.removed ? "Removed: " + r.removed : "Now using: " + r.path);
+        }).catch(e => draw(String(e), true)); };
+      const b = (sel, fn) => { const el = tr.querySelector(sel); if(el) el.onclick = fn; };
+      b(".src-browse", () => { $("#src-msg").textContent = "A Windows window has opened – it may be behind this one."; send({browse: true}); });
+      b(".src-add", () => { $("#src-msg").textContent = "A Windows window has opened – it may be behind this one."; send({browse: true, add: true, index: 9999}); });
+      b(".src-paste", () => { const e = tr.querySelector(".srcedit"); e.style.display = e.style.display === "none" ? "flex" : "none"; tr.querySelector(".src-in").value = x.path; });
+      b(".src-use", () => { const v = tr.querySelector(".src-in").value.trim(); if(v) send({path: v}); });
+      b(".src-rm", () => { if(confirm("Remove this folder from the list?\n" + x.path)) send({remove: true}); });
+      b(".src-open", () => api("/api/open_path", {method:"POST", body:JSON.stringify(key)}).then(() => draw("Opened in File Explorer")).catch(e => draw(String(e), true)));
+    });
+  };
+  d.onclick = e => { if(e.target === d) d.remove(); };
+  await draw(msg || "");
+}
 const suPost = body => api("/api/setup", {method:"POST", body:JSON.stringify(body)});
 function renderSetup(){
   if(!S.su){ $("#main").innerHTML = `<div class="empty">Loading setup…</div>`;
@@ -2088,6 +2141,7 @@ function scViewBar(d){
   return `<button class="btn ${v === "kpi" ? "on" : ""}" data-scv="kpi">KPIs</button>
     <button class="btn ${v === "act" ? "on" : ""}" data-scv="act" title="What to do this month: who moves the needle, lab-week tracker, exclusion finder, forecast, next month's joiners, review prompts">Action</button>
     <button class="btn ${v === "exc" ? "on" : ""}" data-scv="exc">Exclusions (${(d.exclusions || []).length})</button>
+    <button class="btn" data-scx="${esc(d.month)}" title="Excel of every patient's labs this month: first value with the repeat beside it, green in target / red out">⤓ Score card Excel</button>
     <button class="btn" data-scup="1" title="Upload the N7 'Active exclusions log' (Excel, as N7 saved it): the KPIs are calculated again">Upload exclusion log</button>
     <button class="btn" data-scmode="1" title="Upload the patients' HD / HDF mode in this month's lab week (Excel or CSV with the patient ID and a 'mode' column): it replaces the Swidi DB mode for this month">Upload modality</button>`;
 }
@@ -2132,6 +2186,13 @@ function scUpload(){
   };
   inp.click();
 }
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-scx]"); if(!b || b.disabled) return;
+  b.disabled = true; b.textContent = "Exporting…";
+  try { await api("/api/scorecard/extract?month=" + b.dataset.scx); }
+  catch(err){ alert("Not exported: " + err); }
+  b.disabled = false; b.textContent = "⤓ Score card Excel";
+});
 function scBarHandlers(d){
   $$("#main [data-scv]").forEach(b => b.onclick = () => { S.scView = b.dataset.scv; S.scKpi = null; drawScorecard(d); });
   const u = $("#main [data-scup]"); if(u) u.onclick = scUpload;
@@ -2259,7 +2320,7 @@ function drawScorecard(d){
       const e = k.emr, sc = k.sc, delta = e && sc && e.pct != null && sc.pct != null ? Math.round((e.pct - sc.pct) * 1000) / 10 : null;
       const kt = kpiType(k);
       return `<tr class="click${k.hidden ? " schidden" : ""}${kt ? " " + kt[0] : ""}" data-k="${k.id}"><td style="white-space:normal;min-width:300px;max-width:460px"><b>${esc(k.name)}</b>${kt ? ` <span class="pill ${kt[0]}">${kt[1]}</span>` : ""}${k.hidden ? ' <span class="pill" title="black in the score card: not required now, kept for future use">not required</span>' : ""}${k.repeat ? ` <span class="pill warn" title="patients to repeat">repeat list</span>` : ""}${k.desc ? `<div class="small muted" style="margin-top:2px;line-height:1.3">${esc(k.desc)}</div>` : ""}</td>
-        <td class="num sctgt">${tgt(k)}</td><td class="num scres" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, wait(k) ? null : e) : wait(k) ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}</td>
+        <td class="num sctgt">${tgt(k)}</td><td class="num scres" data-v="${k.official ? k.official.pct : e.pct ?? ""}">${k.off_month ? '<span class="muted small">quarterly KPI: Mar, Jun, Sep, Dec</span>' : k.official ? offCell(k, k.official, wait(k) ? null : e) : wait(k) ? '<span class="pill warn" title="the exclusion log of this month is needed first">waiting for exclusion log</span>' : scCell(k, e)}${e.repeats != null && !k.off_month ? `<div class="small" style="margin-top:3px;white-space:nowrap" title="done = patients with a repeat result back; requested = patients with a repeat in the urgent-lab tracker">Repeats: <b>${e.repeats}</b> done · <b>${e.requested}</b> requested${e.repeats ? `<br>${e.repeats_in} now in target` : ""}</div>` : ""}</td>
         ${cmp ? `<td class="num" data-v="${sc && sc.pct != null ? sc.pct : ""}">${k.off_month ? "" : sc ? scCell(k, sc) : '<span class="muted small">not in score card</span>'}</td>
         <td class="num" data-v="${delta ?? ""}">${delta == null ? "" : `<span class="${Math.abs(delta) >= 2 ? "H" : "muted"}">${delta > 0 ? "+" : ""}${delta}</span>`}</td>` : ""}
         <td class="num">${wait(k) ? "" : e.met === false && e.needed ? `<b class="H">${e.needed}</b>` : e.met ? '<span class="pill ok">met</span>' : ""}</td>
@@ -2375,21 +2436,22 @@ function drawScActions(d){
   const fstate = f => f.official ? `<span class="pill" title="this month shows the official MOH report result">official report</span>` : f.wait ? `<span class="pill warn">waiting for exclusion log</span>`
     : f.met ? `<span class="pill ok">met</span>` : f.closed ? `<span class="pill hi">closed · missed</span>` : f.reach ? `<span class="pill warn">reachable</span>` : `<span class="pill hi">can't reach with repeats</span>`;
   const fgroups = [...new Set(fc.map(f => f.std))];
-  const fcBody = `<table class="g lined"><thead><tr><th class="l">KPI</th><th>Target</th><th>Now</th><th>Needed</th><th>Repeats still possible</th><th>Best case</th><th>Deadline</th><th class="l">Outlook</th></tr></thead><tbody>
-    ${fgroups.map(g => `<tr class="scgrp ${ACT_STD(g)}"><td colspan="8"><b>${esc(g)}</b></td></tr>` + fc.filter(f => f.std === g).map(f =>
+  const fcBody = `<table class="g lined"><thead><tr><th class="l">KPI</th><th>Target</th><th>Now</th><th>Needed</th><th>Repeats still possible</th><th title="out-of-range / missing patients of this KPI with a repeat of the test in the urgent-lab tracker, due by the deadline">Repeats requested</th><th>Best case</th><th>Deadline</th><th class="l">Outlook</th></tr></thead><tbody>
+    ${fgroups.map(g => `<tr class="scgrp ${ACT_STD(g)}"><td colspan="9"><b>${esc(g)}</b></td></tr>` + fc.filter(f => f.std === g).map(f =>
       `<tr class="${f.kind === "lab" ? "k-lab" : "k-ses"}"><td><b>${esc(f.name)}</b> ${kt(f)}</td><td class="num">≥ ${Math.round(f.target * 1000) / 10}%</td>
        <td class="num"><span class="pill ${f.met ? "ok" : f.met === false ? "hi" : ""}">${actPct(f.pct)}</span> <span class="small muted">${f.in}/${f.n}</span></td>
-       <td class="num">${f.met === false && f.needed ? `<b class="H">${f.needed}</b>` : ""}</td><td class="num">${f.pending || ""}</td>
+       <td class="num">${f.met === false && f.needed ? `<b class="H">${f.needed}</b>` : ""}</td><td class="num">${f.pending || ""}</td><td class="num">${f.met ? "" : f.requested == null ? "" : f.requested < (f.needed || 0) ? `<b class="H" title="fewer repeats requested than needed">${f.requested}</b>` : f.requested}</td>
        <td class="num">${f.met ? "" : actPct(f.best)}</td><td class="num small">${fmtD(f.deadline)}</td><td>${fstate(f)}</td></tr>`).join("")).join("")}</tbody></table>
-    <div class="small muted" style="padding:6px 12px">Best case = every out-of-range patient (and, where the card counts a missing result as a fail, every missing one) who still has a dialysis day before the KPI's deadline comes back in range. Deadlines: DSQI / Interstellar lab KPIs and MOH IDWG = lab-week Sunday; MOH lab KPIs and MAP = month end. Same post-repeat rules as the KPI view.</div>`;
+    <div class="small muted" style="padding:6px 12px">Best case = every out-of-range patient (and, where the card counts a missing result as a fail, every missing one) who still has a dialysis day before the KPI's deadline comes back in range. Deadlines: DSQI / Interstellar lab KPIs and MOH IDWG = lab-week Sunday; MOH lab KPIs and MAP = month end. Same post-repeat rules as the KPI view. Repeats requested = from the urgent-lab tracker (Files &amp; folders: Urgent lab requests); red when fewer than needed.</div>`;
   // who moves the needle
   const nd = x.needle.map(k => `<div class="card" style="margin:8px 10px;border-left:4px solid var(--hi)"><h3><span class="pill ${ACT_STD(k.std)}" style="color:#fff;background:${/hdf/i.test(k.std) ? "#6a3fa0" : /\bhd\b/i.test(k.std) ? "#b26a00" : /dsqi/i.test(k.std) ? "#2e7d4f" : "#1f5fa8"}">${esc(k.std)}</span> ${esc(k.name)} ${kt(k)}
-      <span class="c" style="margin-left:auto"><b class="H">need ${k.needed} of these ${k.rows.length}</b> · now ${k.in}/${k.n} = ${actPct(k.pct)} · range ${esc(k.range)} · deadline ${fmtD(k.deadline)}${k.wait ? ' · <span class="pill warn">waiting for exclusion log</span>' : ""}</span></h3>
-    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">ID</th><th>Value</th><th>Range</th><th>Distance</th><th class="l">Physician</th><th class="l">Next dialysis</th><th>Deadline</th><th class="l">Repeat</th></tr></thead><tbody>
+      <span class="c" style="margin-left:auto"><b class="H">need ${k.needed} of these ${k.rows.length}</b> · ${k.requested || 0} with a repeat requested · now ${k.in}/${k.n} = ${actPct(k.pct)} · range ${esc(k.range)} · deadline ${fmtD(k.deadline)}${k.wait ? ' · <span class="pill warn">waiting for exclusion log</span>' : ""}</span></h3>
+    <table class="g lined sortable"><thead><tr><th class="l">Patient</th><th class="l">ID</th><th>Value</th><th>Range</th><th>Distance</th><th class="l">Physician</th><th class="l">Next dialysis</th><th>Deadline</th><th class="l">Repeat</th><th class="l">Repeat requested</th></tr></thead><tbody>
     ${lim(k.rows, r => `<tr class="click" data-p="${r.pid}"><td><b>${esc(r.name)}</b></td><td class="small" style="font-family:Consolas,monospace">${r.pid}</td>
       <td class="num ${r.state === "missing" ? "" : "H"}">${r.v == null ? '<span class="pill warn">no result</span>' : esc(String(r.v))}</td><td class="num small">${esc(k.range)}</td>
       <td class="num" data-v="${r.gap ?? 99}">${r.dist == null ? "" : r.dist}</td><td class="small">${esc(r.doc)}</td><td class="small">${r.next ? actDay(r.next) : ""} <span class="muted">${esc(r.shift)}</span></td>
-      <td class="num small">${fmtD(r.deadline)}</td><td>${r.possible ? '<span class="pill ok">still possible</span>' : '<span class="pill">closed</span>'}</td></tr>`)}</tbody></table></div>`).join("")
+      <td class="num small">${fmtD(r.deadline)}</td><td>${r.possible ? '<span class="pill ok">still possible</span>' : '<span class="pill">closed</span>'}</td>
+      <td class="small">${(r.requested || []).length ? r.requested.map(d => actDay(d)).join(", ") : '<span class="muted">none</span>'}</td></tr>`)}</tbody></table></div>`).join("")
     || `<div class="b"><span class="pill ok">Every calculated patient-level KPI meets its target</span></div>`;
   // lab-week tracker
   const t = x.tracker, ph = {before:"before the lab week – expected", during:"lab week in progress", after:"lab week over", nolabs:"no lab week found"}[t.phase];
@@ -2483,6 +2545,60 @@ function render(quiet){
   if(quiet && p2 && scrollMemo[S.cur]) p2.scrollTop = scrollMemo[S.cur];
 }
 api("/api/session", {method:"POST"}).finally(() => { poll(); setInterval(poll, 15000); if(urlPid){ if(embedKpi){ document.body.classList.add("embed"); S.sub[urlPid] = "kpi"; } openChart(urlPid); } });
+
+/* ---------------- Excel-like cell selection (rule for every app: select + copy like Excel cells) ----------------
+   Drag across table cells (or click one, Shift+click another) to select a block; Ctrl+C copies it as tab-separated
+   text that pastes into Excel as cells. Text boxes / dropdowns in a cell copy their value. Esc clears. */
+(function(){
+  let anchor = null, tbl = null, sel = [], dragging = false;
+  const cellText = td => {
+    const f = [...td.querySelectorAll("input,textarea,select")];
+    if(f.length) return f.map(x => x.tagName === "SELECT" ? (x.value || "") : x.value.trim()).filter(Boolean).join(" ").replace(/\s*\n\s*/g, " / ");
+    return td.innerText.replace(/\s*\n\s*/g, " ").trim();
+  };
+  const pos = td => [td.parentElement.rowIndex, td.cellIndex];
+  const clear = () => { document.querySelectorAll(".xsel").forEach(c => c.classList.remove("xsel")); sel = []; };
+  function paint(a, b){
+    clear();
+    const [r1, c1] = pos(a), [r2, c2] = pos(b);
+    for(let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++){
+      const row = tbl.rows[r]; if(!row) continue;
+      const line = [];
+      for(let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++){ const cell = row.cells[c]; if(cell){ cell.classList.add("xsel"); line.push(cell); } }
+      if(line.length) sel.push(line);
+    }
+  }
+  document.addEventListener("mousedown", e => {
+    if(e.button !== 0) return;
+    const td = e.target.closest("td,th");
+    if(!td || !td.closest("table")){ if(!e.target.closest("#toast")) clear(); return; }
+    if(e.target.closest("input,textarea,select,button,a,.seg")) return;  // typing / clicking still works normally
+    const t = td.closest("table");
+    if(e.shiftKey && anchor && tbl === t){ paint(anchor, td); e.preventDefault(); return; }
+    tbl = t; anchor = td; paint(td, td); dragging = true;
+    if(document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    e.preventDefault();  // a cell block, not a text selection
+  });
+  document.addEventListener("mouseover", e => {
+    if(!dragging) return;
+    const td = e.target.closest("td,th");
+    if(td && td.closest("table") === tbl) paint(anchor, td);
+  });
+  document.addEventListener("mouseup", () => { dragging = false; });
+  document.addEventListener("keydown", e => { if(e.key === "Escape") clear(); });
+  document.addEventListener("copy", e => {
+    if(!sel.length) return;
+    const a = document.activeElement;
+    if(a && ["INPUT","TEXTAREA"].includes(a.tagName) && a.selectionStart !== a.selectionEnd) return;  // copying text inside a box
+    const tsv = sel.map(line => line.map(c => cellText(c).replace(/\t/g, " ")).join("\t")).join("\r\n");
+    e.clipboardData.setData("text/plain", tsv);
+    e.preventDefault();
+    const say = m => { let n = document.getElementById("xsel-note"); if(!n){ n = document.createElement("div"); n.id = "xsel-note";
+      n.style.cssText = "position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#263238;color:#fff;padding:8px 16px;border-radius:5px;z-index:99;font-size:13px";
+      document.body.appendChild(n); } n.textContent = m; n.style.display = "block"; clearTimeout(say.h); say.h = setTimeout(() => n.style.display = "none", 3000); };
+    say(`Copied ${sel.length} row${sel.length > 1 ? "s" : ""} × ${sel[0].length} column${sel[0].length > 1 ? "s" : ""} – paste into Excel`);
+  });
+})();
 </script>
 </body>
 </html>

@@ -364,6 +364,24 @@ class Handler(BaseHTTPRequestHandler):
                     App._sc[month] = SC.compute(App.db(), month)
                 res = App._sc.get(month) or {"month": month, "kpis": []}
             return self.send(200, {**res, "months": months})
+        if u.path == "/api/scorecard/extract":  # the month as a score card Excel, saved in Documents and opened
+            if not kpi_authorized():
+                return self.send(403, {"error": "The KPI tab is not enabled on this PC"})
+            import scorecard as SC
+            with App._sc_lock:
+                month = (q.get("month") or [""])[0]
+                res = SC.compute(App.db(), month)
+                if not res.get("kpis"):
+                    return self.send(400, {"error": "No score card data for this month."})
+                folder = os.path.join(os.path.expanduser("~"), "Documents", "Clinic EMR exports")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, f"Score card {month} {time.strftime('%Y-%m-%d %H%M%S')}.xlsx")
+                SC.export_xlsx(App.db(), res, path)
+            try:
+                os.startfile(path)
+            except OSError:
+                pass
+            return self.send(200, {"path": path})
         if u.path == "/api/missed":  # scheduled dialysis days without a session (Swidi DB shift), active patients
             days = max(7, min(120, int((q.get("days") or ["28"])[0] or 28)))
             return self.send(200, E.missed_sessions(App.db(), days))
@@ -445,6 +463,9 @@ class Handler(BaseHTTPRequestHandler):
                     month = next((m for m in months[:3] if readings(load(m))), months[0] if months else "")
                 pts = load(month)
             return self.send(200, {**fn(pts), "month": month, "months": months, "readings": readings(pts)})
+        if u.path == "/api/sources":  # Files & folders panel: every outside file / folder, found or not
+            import sources
+            return self.send(200, {"sources": sources.sources()})
         if u.path == "/api/setup":  # setup wizard: the clinic's current answers
             import setup_wizard
             return self.send(200, setup_wizard.current())
@@ -785,6 +806,26 @@ class Handler(BaseHTTPRequestHandler):
                 wecare.forget_login()
                 return self.send(200, wecare.status())
             return self.send(400, {"error": "bad action"})
+        if u.path in ("/api/source", "/api/open_path"):  # Files & folders panel: change one path / show it in Explorer
+            import sources
+            try:
+                if u.path == "/api/open_path":
+                    return self.send(200, sources.open_path(body))
+                before = E.load_settings()
+                res = sources.set_source(body)
+                if not res.get("cancelled"):
+                    after = E.load_settings()
+                    if before.get("master_db") != after.get("master_db"):  # read the new patient list on the next pass
+                        App.db().execute("UPDATE files SET mtime=0 WHERE path=?", (after.get("master_db") or "",))
+                        App.db().commit()
+                    if body.get("key") == "parameter_dictionary":
+                        E._dictionary["mtime"] = None  # read the dictionary from the new place
+                    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} source {body.get('key')} set to {res.get('path')}", flush=True)
+                    App.scanner.wake.set()
+                    App.changed()
+                return self.send(200, res)
+            except Exception as e:
+                return self.send(400, {"error": str(e)[:300] if isinstance(e, ValueError) else f"{type(e).__name__}: {e}"[:300]})
         if u.path == "/api/setup":  # setup wizard: pickers, reading the patient Excel, saving
             import setup_wizard as W
             act = body.get("action")

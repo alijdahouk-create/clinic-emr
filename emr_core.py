@@ -1744,6 +1744,9 @@ _dictionary = {"mtime": None, "rows": []}
 
 def dictionary_path():
     from rx_excel import _documents
+    custom = load_settings().get("parameter_dictionary")  # set from the Files & folders panel when the file was moved
+    if custom:
+        return custom
     return os.path.join(_documents(), "Clinic EMR", "Parameter dictionary.xlsx")
 
 
@@ -1937,6 +1940,49 @@ def derive_labs(out):
         if pre and post and pre["v"] and "URR" not in ts:
             v = round((1 - post["v"] / pre["v"]) * 100, 1)
             out.append({**pre, "test": "URR", "v": v, "t": str(v), "calculated": True})
+
+
+def ktv_daugirdas(pre, post, minutes, uf, weight):
+    """Single-pool Kt/V (Daugirdas II): -ln(R - 0.008 t) + (4 - 3.5 R) x UF / W, with R = post/pre BUN,
+    t = hours, UF = litres removed, W = post-dialysis weight in kg. None when a value is missing or impossible."""
+    pre, post, minutes, uf, weight = (num(x) for x in (pre, post, minutes, uf, weight))
+    if None in (pre, post, minutes, uf, weight) or pre <= 0 or post <= 0 or post >= pre or minutes <= 0 or weight <= 0:
+        return None
+    t = minutes / 60 if minutes > 12 else minutes  # N7 gives minutes
+    uf = uf / 1000 if abs(uf) > 20 else uf          # some sheets give mL
+    r = post / pre
+    if r - 0.008 * t <= 0:
+        return None
+    return round(-math.log(r - 0.008 * t) + (4 - 3.5 * r) * uf / weight, 2)
+
+
+def add_calculated_ktv(con, labs, sessions):
+    """Chart only (KPIs keep the reported Kt/V): a LAB-WEEK draw with pre and post BUN but no Kt/V gets a
+    Daugirdas Kt/V from the dialysis session of that same day."""
+    import scorecard
+    weeks = {}
+
+    def in_lab_week(d):
+        m = d[:7]
+        if m not in weeks:
+            weeks[m] = scorecard.lab_week(con, m)
+        w = weeks[m]
+        return bool(w) and w[0].isoformat() <= d[:10] <= w[1].isoformat()
+    day = {}
+    for x in labs:
+        day.setdefault(x["date"], {}).setdefault(x["test"], x)
+    by_date = {str(s.get("date"))[:10]: s for s in sessions}
+    added = []
+    for d, ts in day.items():
+        pre, post, s = ts.get("BUN"), ts.get("BUN (post)"), by_date.get(str(d)[:10])
+        if pre and post and s and "Kt/V" not in ts and in_lab_week(str(d)):
+            v = ktv_daugirdas(pre["v"], post["v"], s.get("time"), s.get("uf"), s.get("post_wt"))
+            if v is not None:
+                added.append({**pre, "test": "Kt/V", "v": v, "t": str(v), "calculated": True})
+    if added:
+        labs.extend(added)
+        labs.sort(key=lambda x: (x["date"], x["test"]), reverse=True)
+    return labs
 
 
 def merge_labs(rows, src):
@@ -2344,7 +2390,7 @@ def chart(con, pid):
     # one session per day: the N7 treatment log wins over hand-made sheets; two sessions on one day only
     # when the treatment log itself has two start times. Shared with the clinic-wide analytics.
     sessions = build_sessions(by.get("session", []))
-    labs = merge_labs(by.get("lab", []), src)
+    labs = add_calculated_ktv(con, merge_labs(by.get("lab", []), src), sessions)
     requests = sorted(({**r[2], **src(r)} for r in latest_unique("lab_request")),
                       key=lambda x: x.get("due") or x.get("requested") or "", reverse=True)
 
