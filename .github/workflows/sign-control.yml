@@ -1,0 +1,90 @@
+name: Sign Clinic EMR notice (from the control sheet)
+
+# The owner's "Clinic EMR check-in" Google Sheet asks for this (repository_dispatch "emr-switch"). The sheet never signs.
+# This Action holds the CLOUD key (secret EMR_SIGNING_KEY = base64 of the 32-byte seed). Clinic EMR accepts the cloud key
+# ONLY for control/control.json (on/off, approval, tabs, Al Borg) - never for releases or Al Borg codes.
+# Optional secret ALBORG_ADDON_KEY (the owner's Al Borg unlock key): without it the sheet can switch Al Borg OFF but can
+# turn it ON only for PCs that already had it; with it, it seals the key to each PC's public key like the desktop panel.
+on:
+  repository_dispatch:
+    types: [emr-switch]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: emr-control
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography
+      - name: Build and sign the notice
+        env:
+          EMR_SIGNING_KEY: ${{ secrets.EMR_SIGNING_KEY }}
+          ALBORG_ADDON_KEY: ${{ secrets.ALBORG_ADDON_KEY }}
+          SHEET_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: |
+          python - <<'PY'
+          import base64, datetime, json, os, sys
+          sys.path.insert(0, ".")
+          import sealbox
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(os.environ["EMR_SIGNING_KEY"]))
+          addon = (os.environ.get("ALBORG_ADDON_KEY") or "").strip().encode()
+          P = json.loads(os.environ.get("SHEET_PAYLOAD") or "{}") or {}
+          if P.get("v") != 2:
+              sys.exit("not a v2 sheet payload")
+          try:
+              prev = json.load(open("control/control.json", encoding="utf-8"))
+          except Exception:
+              prev = {}
+          off, approved = set(prev.get("off") or []), set(prev.get("approved") or [])
+          analytics, kpi = set(prev.get("analytics") or []), set(prev.get("kpi") or [])
+          alborg = dict(prev.get("alborg") or {})
+          skipped = []
+          for r in P.get("rows") or []:
+              i = str(r.get("id") or "").strip()
+              if not i:
+                  continue
+              (off.discard if r.get("on", True) else off.add)(i)
+              if r.get("approved"):
+                  approved.add(i)  # an approval is kept for good (as in the desktop panel)
+              (analytics.add if r.get("analytics") else analytics.discard)(i)
+              (kpi.add if r.get("kpi") else kpi.discard)(i)
+              if not r.get("alborg"):
+                  alborg.pop(i, None)
+              elif i not in alborg:
+                  pub = str(r.get("pubkey") or "").strip()
+                  if addon and pub:
+                      alborg[i] = sealbox.seal(pub, addon)
+                  else:
+                      skipped.append(i)
+          # Clinic EMR compares 'issued' as text in Saudi time (the desktop panel's clock): always newer than the last
+          now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=3)
+          issued = now.strftime("%Y-%m-%dT%H:%M:%S")
+          if issued <= str(prev.get("issued") or ""):
+              issued = (datetime.datetime.strptime(prev["issued"], "%Y-%m-%dT%H:%M:%S") + datetime.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%S")
+          n = {"product": "Clinic EMR", "issued": issued, "all_off": bool(P.get("all_off")), "off": sorted(off), "on": [],
+               "message": str(P.get("message") or prev.get("message") or "EMR is not active on this PC.")[:200],
+               "alborg": alborg, "analytics": sorted(analytics), "kpi": sorted(kpi), "approved": sorted(approved)}
+          body = json.dumps(n, indent=1, ensure_ascii=False).encode("utf-8")
+          open("control/control.json", "wb").write(body)
+          open("control/control.sig", "wb").write(base64.b64encode(key.sign(body)))
+          print("Published:", {k: (sorted(v) if k == "alborg" else v) for k, v in n.items()})
+          if skipped:
+              print("Al Borg NOT switched on (no ALBORG_ADDON_KEY secret or no public key yet):", skipped)
+          PY
+      - name: Commit
+        run: |
+          git config user.name "emr-control-sheet"
+          git config user.email "noreply@github.com"
+          git add control/control.json control/control.sig
+          git commit -m "control (from the control sheet) $(date -u +%Y-%m-%dT%H:%MZ)" || echo "no change"
+          git push

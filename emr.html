@@ -2348,6 +2348,8 @@ function drawScorecard(d){
         ${tr ? tr.map(t => `<th>${esc(monthName(t.month))}</th>`).join("") : ""}</tr></thead><tbody>${body}</tbody></table></div>
     ${d.need_bmd_log ? "" : bmdCard(d)}
     <div id="scdetail"></div>
+    ${(d.few_sessions || []).length ? `<details class="card" style="margin-top:12px"><summary class="b" style="cursor:pointer"><b>&gt; 90 days, in the lab week, fewer than 3 sessions</b> <span class="muted">${d.few_sessions.length} patients · ${d.few_sessions.reduce((a, p) => a + p.missed, 0)} sessions missed in the lab week</span></summary>
+      <div class="b">${d.few_sessions.map(p => `<div class="small" data-p="${p.pid}" style="padding:2px 0;cursor:pointer">${esc(p.name)} <span class="muted">· ${p.mode || ""} · ${p.days} days · ${p.done} of 3 done</span> <b class="H">missed ${p.missed}</b></div>`).join("")}</div></details>` : ""}
     ${nl.length ? `<details class="card" style="margin-top:12px"><summary class="b" style="cursor:pointer"><b>&gt; 90 days but no labs in the lab week</b> <span class="muted">${nl.length} · not counted in any lab KPI</span></summary>
       <div class="b">${nl.map(p => `<div class="small" data-p="${p.pid}" style="padding:2px 0;cursor:pointer">${esc(p.name)} <span class="muted">· ${p.days} days</span></div>`).join("")}</div></details>` : ""}
   </div>`;

@@ -30,12 +30,26 @@ PENDING_EVERY_MIN = 5  # a copy waiting for approval looks for it more often
 state = {"checked": None, "result": ""}
 
 
+# The CLOUD key (owner, 2026-12-15): the Google-Sheet control panel -> GitHub Action signs notices with it. It is
+# accepted ONLY for this on/off notice - never for releases or Al Borg codes (those check license.PUBLIC_KEY alone).
+CLOUD_KEY = "XPpwATlcjXyJng9KJmtDNeYJFaYQ934bkySd34SLSQk="
+
+
 def verify(body, sig):
-    """The notice as a dict if the author signed it, else None."""
+    """The notice as a dict if the author (or the author's control sheet, via the cloud key) signed it, else None."""
     try:
         import license
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-        Ed25519PublicKey.from_public_bytes(base64.b64decode(license.PUBLIC_KEY)).verify(base64.b64decode(sig.strip()), body)
+        raw, ok = base64.b64decode(sig.strip()), False
+        for pk in (license.PUBLIC_KEY, CLOUD_KEY):
+            try:
+                Ed25519PublicKey.from_public_bytes(base64.b64decode(pk)).verify(raw, body)
+                ok = True
+                break
+            except Exception:
+                continue
+        if not ok:
+            return None
         d = json.loads(body)
         return d if d.get("product") == "Clinic EMR" and d.get("issued") else None
     except Exception:

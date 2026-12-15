@@ -1934,7 +1934,8 @@ def derive_labs(out):
             continue
         ca, alb = ts.get("Calcium"), ts.get("Albumin")
         if ca and alb and "Calcium (Corrected)" not in ts:
-            v = round(ca["v"] + 0.8 * (4 - alb["v"]), 2)
+            # owner rule (2026-12-15), as the score card: correct only when albumin < 4, otherwise keep the Ca itself
+            v = round(ca["v"] + 0.8 * (4 - alb["v"]), 2) if alb["v"] < 4 else ca["v"]
             out.append({**ca, "test": "Calcium (Corrected)", "v": v, "t": str(v), "calculated": True})
         pre, post = ts.get("BUN"), ts.get("BUN (post)")
         if pre and post and pre["v"] and "URR" not in ts:
