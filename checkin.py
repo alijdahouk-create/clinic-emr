@@ -61,6 +61,7 @@ def send_once():
                             "clinic_name": E.load_settings().get("clinic_name") or "",
                             "version": _version(),
                             "host": host,                     # the Windows PC name, to recognise an unnamed clinic
+                            "user": os.environ.get("USERNAME", ""),  # the Windows user (owner, 2026-12-15), as the KPI Viewer
                             "pubkey": E.install_pubkey()})  # lets the author seal an Al Borg unlock to this PC
         state.update(sent=time.time(), result="ok")
         return True
