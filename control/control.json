@@ -1,6 +1,6 @@
 {
  "product": "Clinic EMR",
- "issued": "2026-12-09T16:35:01",
+ "issued": "2026-12-16T10:00:59",
  "all_off": false,
  "off": [],
  "on": [],
@@ -8,7 +8,9 @@
  "alborg": {},
  "analytics": [],
  "kpi": [
-  "3cef8f66a7c21782"
+  "31f375076b2df2c0",
+  "3cef8f66a7c21782",
+  "aac009cbb7c94944"
  ],
  "approved": [
   "31f375076b2df2c0",
